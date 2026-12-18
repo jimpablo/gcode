@@ -13,3 +13,8 @@ Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Conventions
+
+- Write everything in the repo and on GitHub in English.
+- Commit messages follow Conventional Commits; reference the issue (`Closes #N`) when there is one.
