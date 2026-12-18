@@ -40,10 +40,6 @@ _Avoid_: Tool use, function call, invocation
 The output of executing a **Tool Call**, sent back to the model in the next **Step**.
 _Avoid_: Observation, tool output
 
-**Approval** (批准):
-The user's yes-or-no decision on whether one **Tool Call** may run.
-_Avoid_: Confirmation, permission
-
 ### Environment
 
 **Workspace** (工作区):
