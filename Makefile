@@ -1,5 +1,4 @@
-# `make check` runs the same checks as CI: CI calls `make lint` and
-# `make test`, so the two cannot drift apart.
+# CI runs `make check` too, so local checks and CI cannot drift apart.
 #
 # Each recipe line runs in its own shell. Make stops at the first line that
 # fails and exits non-zero.
@@ -19,7 +18,7 @@ check: lint test
 lint:
 	SKIP=no-commit-to-branch uv run pre-commit run --all-files --show-diff-on-failure
 	uv run ty check
-	uv run lint-imports
+	uv run lint-imports --no-logo
 
 # pyproject.toml deselects the tests marked `live`.
 test:
