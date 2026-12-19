@@ -21,24 +21,23 @@ gcode --help
 git clone https://github.com/jimpablo/gcode
 cd gcode
 uv sync
+uv run pre-commit install
 uv run gcode --help
 ```
 
 `uv sync` 会创建 `.venv`，装好 gcode 和开发工具，版本由 `uv.lock` 锁定。`uv run` 在这个环境里运行命令。
 
-CI 会跑下面这些检查，推送前请先在本地跑一遍：
+`uv run pre-commit install` 会安装 git 钩子，由 [pre-commit](https://pre-commit.com/) 运行。这些钩子会检查并格式化你的改动、检查拼写、按 Conventional Commits 检查提交信息，并拒绝直接提交到 `main`。
+
+推送前，在本地跑一遍和 CI 相同的检查：
 
 ```sh
-uv run ruff check
-uv run ruff format --check
-uv run ty check
-uv run lint-imports
-uv run pytest
+make check
 ```
 
-标记为 `live` 的测试会调用真实的模型服务商，需要 API key。它们默认跳过，用 `uv run pytest -m live` 运行。
+`make check` 会先运行 `make lint`，再运行 `make test`。每个目标具体跑什么，见 `Makefile`。
 
-用 [pre-commit](https://pre-commit.com/) 装一次 git 钩子（比如先 `uv tool install pre-commit`），然后运行 `pre-commit install`。这些钩子会检查并格式化你的改动、检查拼写、按 Conventional Commits 检查提交信息，并拒绝直接提交到 `main`。
+标记为 `live` 的测试会调用真实的模型服务商，需要 API key。它们默认跳过，用 `uv run pytest -m live` 运行。
 
 ## 许可证
 

@@ -24,6 +24,7 @@ module-name = ["gcode_llm", "gcode_agent", "gcode_coding"]
 [dependency-groups]
 dev = [
     "import-linter>=2.18",
+    "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.8",
