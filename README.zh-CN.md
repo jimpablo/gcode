@@ -8,7 +8,7 @@ gcode 还在早期开发阶段。第一个里程碑正在进行：一个带 read
 
 ## 安装
 
-gcode 需要 [uv](https://docs.astral.sh/uv/)。uv 会自动安装合适的 Python（3.12 或更新版本）。
+gcode 需要 [uv](https://docs.astral.sh/uv/)。uv 会自动安装合适的 Python（3.14 或更新版本）。
 
 ```sh
 uv tool install git+https://github.com/jimpablo/gcode

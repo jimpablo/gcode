@@ -8,40 +8,17 @@ on:
 permissions:
   contents: read
 
-# Each job calls a Makefile target, the same one contributors run locally.
 jobs:
-  lint:
+  # Runs `make check`, the same command contributors run before pushing.
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      # Installs uv and caches uv's download cache between runs (on by
-      # default). Without a python-version input, uv uses .python-version.
-      # One Python is enough here: static checks do not depend on the runtime
-      # Python, and ty checks against requires-python.
+      # Without a python-version input, uv uses the version in .python-version.
       - uses: astral-sh/setup-uv@v10.4.2
 
       # --locked fails if uv.lock is out of date with pyproject.toml.
       - run: uv sync --locked
 
-      - run: make lint
-
-  test:
-    name: test (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # The oldest Python we support and the one we develop on.
-        python-version: ["3.12", "3.14"]
-    steps:
-      - uses: actions/checkout@v7
-
-      # Sets UV_PYTHON so uv uses the matrix Python.
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version: ${{ matrix.python-version }}
-
-      - run: uv sync --locked
-
-      - run: make test
+      - run: make check

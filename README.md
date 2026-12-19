@@ -8,7 +8,7 @@ gcode is in early development. The first milestone, a minimal agent loop with re
 
 ## Install
 
-gcode needs [uv](https://docs.astral.sh/uv/). uv installs a suitable Python (3.12 or newer) for you.
+gcode needs [uv](https://docs.astral.sh/uv/). uv installs a suitable Python (3.14 or newer) for you.
 
 ```sh
 uv tool install git+https://github.com/jimpablo/gcode
