@@ -1,4 +1,7 @@
 default_install_hook_types: [pre-commit, commit-msg]
+# Hooks without their own `stages` run only before the commit, not again on
+# the commit message.
+default_stages: [pre-commit]
 
 repos:
   - repo: https://github.com/compilerla/conventional-pre-commit
@@ -6,3 +9,29 @@ repos:
     hooks:
       - id: conventional-pre-commit
         stages: [commit-msg]
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      # main only changes through PRs; fail locally instead of at push time.
+      - id: no-commit-to-branch
+        args: [--branch, main]
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+
+  # Keep this rev equal to the ruff version in uv.lock, so commits and CI agree.
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.53.0
+    hooks:
+      - id: typos
