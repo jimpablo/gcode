@@ -37,6 +37,8 @@ make check
 
 `make check` runs `make lint`, then `make test`. The `Makefile` shows what each one runs.
 
+CI also checks each pull request title against Conventional Commits, because a squash merge makes the title the commit title on `main`.
+
 Tests marked `live` call real model providers and need API keys. They are skipped by default; run them with `uv run pytest -m live`.
 
 ## License

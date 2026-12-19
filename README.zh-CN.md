@@ -37,6 +37,8 @@ make check
 
 `make check` 会先运行 `make lint`，再运行 `make test`。每个目标具体跑什么，见 `Makefile`。
 
+CI 还会按 Conventional Commits 检查每个 pull request 的标题，因为 squash 合并时，这个标题会成为 `main` 上的提交标题。
+
 标记为 `live` 的测试会调用真实的模型服务商，需要 API key。它们默认跳过，用 `uv run pytest -m live` 运行。
 
 ## 许可证
