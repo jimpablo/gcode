@@ -1,0 +1,69 @@
+[project]
+name = "gcode-agent"
+version = "0.1.0"
+description = "A terminal coding agent: a model works in a loop, calling tools to read, edit and run code."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.29.5",
+]
+
+[project.scripts]
+gcode = "gcode_coding.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+# Three top-level packages in one distribution (ADR-0001).
+module-name = ["gcode_llm", "gcode_agent", "gcode_coding"]
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.18",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+[tool.ruff.lint]
+# Ruff's defaults plus import sorting (I), modern syntax for our Python versions (UP)
+# and likely-bug checks (B).
+extend-select = ["I", "UP", "B"]
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.pytest]
+strict = true
+testpaths = ["tests"]
+# Live tests call real Providers and need API keys. Run them by hand with `-m live`.
+addopts = ["-m", "not live"]
+markers = ["live: calls a real Provider over the network; needs API keys"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.importlinter]
+root_packages = ["gcode_llm", "gcode_agent", "gcode_coding"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers run coding -> agent -> llm"
+type = "layers"
+layers = ["gcode_coding", "gcode_agent", "gcode_llm"]
+
+[[tool.importlinter.contracts]]
+name = "Agent Core and llm layer stay free of terminal UI libraries"
+type = "forbidden"
+source_modules = ["gcode_agent", "gcode_llm"]
+forbidden_modules = ["typer", "prompt_toolkit", "rich"]
+
+[[tool.importlinter.contracts]]
+name = "Only gcode_llm imports the anthropic SDK"
+type = "forbidden"
+source_modules = ["gcode_agent", "gcode_coding"]
+forbidden_modules = ["anthropic"]
