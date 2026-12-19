@@ -1,5 +1,5 @@
 [project]
-name = "gcode-agent"
+name = "gcode-harness"
 version = "0.1.0"
 description = "A terminal coding agent: a model works in a loop, calling tools to read, edit and run code."
 readme = "README.md"

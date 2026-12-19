@@ -13,7 +13,7 @@ app = typer.Typer(
 
 def _print_version(value: bool) -> None:
     if value:
-        typer.echo(f"gcode {version('gcode-agent')}")
+        typer.echo(f"gcode {version('gcode-harness')}")
         raise typer.Exit()
 
 
