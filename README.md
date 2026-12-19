@@ -35,7 +35,7 @@ Before you push, run the same checks as CI:
 make check
 ```
 
-`make check` runs `make lint` (every hook on every file, then ty and import-linter) and `make test` (pytest).
+`make check` runs `make lint`, then `make test`. The `Makefile` shows what each one runs.
 
 Tests marked `live` call real model providers and need API keys. They are skipped by default; run them with `uv run pytest -m live`.
 

@@ -35,7 +35,7 @@ uv run gcode --help
 make check
 ```
 
-`make check` 会依次运行 `make lint`（对所有文件跑全部钩子，再跑 ty 和 import-linter）和 `make test`（pytest）。
+`make check` 会先运行 `make lint`，再运行 `make test`。每个目标具体跑什么，见 `Makefile`。
 
 标记为 `live` 的测试会调用真实的模型服务商，需要 API key。它们默认跳过，用 `uv run pytest -m live` 运行。
 
