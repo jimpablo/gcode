@@ -21,24 +21,23 @@ gcode --help
 git clone https://github.com/jimpablo/gcode
 cd gcode
 uv sync
+uv run pre-commit install
 uv run gcode --help
 ```
 
 `uv sync` creates `.venv` with gcode and its development tools, pinned by `uv.lock`. `uv run` runs a command inside that environment.
 
-CI runs these checks; run them before you push:
+`uv run pre-commit install` installs the git hooks, run by [pre-commit](https://pre-commit.com/). They lint and format your changes, check spelling, check commit messages against Conventional Commits, and refuse commits on `main`.
+
+Before you push, run the same checks as CI:
 
 ```sh
-uv run ruff check
-uv run ruff format --check
-uv run ty check
-uv run lint-imports
-uv run pytest
+make check
 ```
 
-Tests marked `live` call real model providers and need API keys. They are skipped by default; run them with `uv run pytest -m live`.
+`make check` runs `make lint` (every hook on every file, then ty and import-linter) and `make test` (pytest).
 
-Install the git hooks once with [pre-commit](https://pre-commit.com/) (for example `uv tool install pre-commit`), then `pre-commit install`. The hooks lint and format your changes, check spelling, check commit messages against Conventional Commits, and refuse commits on `main`.
+Tests marked `live` call real model providers and need API keys. They are skipped by default; run them with `uv run pytest -m live`.
 
 ## License
 
