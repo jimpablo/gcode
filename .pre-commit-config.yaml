@@ -1,4 +1,7 @@
 default_install_hook_types: [pre-commit, commit-msg]
+# Hooks without their own `stages` run only before the commit, not again on
+# the commit message.
+default_stages: [pre-commit]
 
 repos:
   - repo: https://github.com/compilerla/conventional-pre-commit
