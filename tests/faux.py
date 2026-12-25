@@ -5,7 +5,7 @@ be used up exactly: one question too many, or one reply left over, fails the tes
 """
 
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Self
 
@@ -32,6 +32,7 @@ class Reply:
     text: tuple[str, ...] = ()
     tool_calls: list[ToolCall] = field(default_factory=list)
     error: str = ""
+    too_long: bool = False
 
 
 class Faux:
@@ -59,12 +60,17 @@ class Faux:
         """Line up an answer. Each string arrives on its own."""
         self._replies.append(Reply(thinking=thinking, text=text))
 
-    def call_tools(self, *calls: tuple[str, dict[str, Any]]) -> None:
+    def call_tools(
+        self, *calls: tuple[str, dict[str, Any] | str], too_long: bool = False
+    ) -> None:
         """Line up a reply that asks for tools. Each call is a name and its arguments.
 
         The first call gets the id "call_1", the next one "call_2", and so on.
+        Arguments given as a string are what the model sent instead of a JSON object.
+        `too_long` means that the reply reached the length limit.
         """
-        self._replies.append(Reply(tool_calls=self._make_tool_calls(calls)))
+        tool_calls = self._make_tool_calls(calls)
+        self._replies.append(Reply(tool_calls=tool_calls, too_long=too_long))
 
     def fail(self, message: str, *calls: tuple[str, dict[str, Any]]) -> None:
         """Line up a reply that goes wrong, maybe after it asked for tools."""
@@ -72,13 +78,20 @@ class Faux:
         self._replies.append(Reply(tool_calls=tool_calls, error=message))
 
     def _make_tool_calls(
-        self, calls: tuple[tuple[str, dict[str, Any]], ...]
+        self, calls: Sequence[tuple[str, dict[str, Any] | str]]
     ) -> list[ToolCall]:
         result = []
         for name, arguments in calls:
             self._tool_calls += 1
             call_id = f"call_{self._tool_calls}"
-            result.append(ToolCall(id=call_id, name=name, arguments=arguments))
+            if isinstance(arguments, str):
+                error = f"not a JSON object: {arguments}"
+                call = ToolCall(
+                    id=call_id, name=name, arguments={}, arguments_error=error
+                )
+            else:
+                call = ToolCall(id=call_id, name=name, arguments=arguments)
+            result.append(call)
         return result
 
     async def stream(
@@ -107,5 +120,8 @@ class Faux:
             message.error_message = reply.error
             yield ErrorEvent(message=message)
         else:
-            message.stop_reason = "toolUse" if reply.tool_calls else "stop"
+            if reply.too_long:
+                message.stop_reason = "length"
+            else:
+                message.stop_reason = "toolUse" if reply.tool_calls else "stop"
             yield DoneEvent(message=message)

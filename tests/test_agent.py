@@ -11,13 +11,14 @@ from gcode.agent.agent import Agent
 from gcode.agent.types import (
     AgentEvent,
     AgentTool,
+    BeforeToolCall,
     MessageStartEvent,
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
     ToolExecutionUpdateEvent,
     ToolUpdateCallback,
 )
-from gcode.ai.types import ToolResultMessage, UserMessage
+from gcode.ai.types import ToolCall, ToolResultMessage, UserMessage
 
 
 class EchoArguments(BaseModel):
@@ -40,6 +41,16 @@ def echo_tool(
     )
 
 
+def recording_tool(texts: list[str]) -> AgentTool:
+    """Make a tool called "echo" that also adds each text it gets to `texts`."""
+
+    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
+        texts.append(arguments.text)
+        return arguments.text
+
+    return echo_tool(echo)
+
+
 def run(agent: Agent, text: str, faux: Faux) -> list[AgentEvent]:
     """Carry out one Run and collect its Agent Events."""
 
@@ -56,6 +67,18 @@ def describe(event: AgentEvent) -> str:
     if event.type == "message_start" or event.type == "message_end":
         return f"{event.type} {event.message.role}"
     return event.type
+
+
+def assert_complete(events: list[AgentEvent]) -> None:
+    """Check that everything that starts also ends, and that agent_end comes last."""
+    open_starts = []
+    for event in events:
+        if event.type.endswith("_start"):
+            open_starts.append(event.type)
+        elif event.type.endswith("_end"):
+            assert open_starts.pop() == event.type.replace("_end", "_start")
+    assert open_starts == []
+    assert events[-1].type == "agent_end"
 
 
 def test_run_without_tools_reports_agent_events_in_order(faux: Faux):
@@ -201,16 +224,113 @@ def test_model_hears_about_a_tool_that_fails(faux: Faux, error: Exception, reaso
     assert events[-1].type == "agent_end"
 
 
+@pytest.mark.parametrize(
+    ("name", "arguments", "reason"),
+    [
+        ("sing", {"text": "Hello"}, "Tool sing not found"),
+        # Not even the name of the tool is right, so that comes first
+        ("sing", "null", "Tool sing not found"),
+        ("echo", {}, "Field required"),
+        ("echo", {"text": 5}, "should be a valid string"),
+        ("echo", "null", "not a JSON object: null"),
+    ],
+)
+def test_run_goes_on_after_a_bad_tool_call(
+    faux: Faux, name: str, arguments: dict | str, reason: str
+):
+    faux.call_tools((name, arguments), ("echo", {"text": "Hello"}))
+    faux.say("Done")
+
+    events = run(Agent(faux.stream, "", [echo_tool(say_it_back)]), "Go", faux)
+
+    bad, good = faux.contexts[1].messages[-2:]
+    assert bad.role == "toolResult"
+    assert bad.is_error is True
+    assert reason in bad.content
+    assert good == ToolResultMessage(
+        tool_call_id="call_2", content="Hello", is_error=False
+    )
+    assert_complete(events)
+
+
+def test_tool_calls_in_a_reply_that_got_too_long_do_not_run(faux: Faux):
+    texts = []
+    faux.call_tools(
+        ("echo", {"text": "first"}), ("echo", {"text": "second"}), too_long=True
+    )
+    faux.call_tools(("echo", {"text": "third"}))
+    faux.say("Done")
+
+    events = run(Agent(faux.stream, "", [recording_tool(texts)]), "Go", faux)
+
+    assert texts == ["third"]
+    first, second = faux.contexts[1].messages[-2:]
+    for result in (first, second):
+        assert result.role == "toolResult"
+        assert result.is_error is True
+        assert "Call the tool again" in result.content
+    assert_complete(events)
+
+
+async def refuse(call: ToolCall) -> str | None:
+    return "Hands off!" if call.arguments["text"] == "secret" else None
+
+
+async def crash(call: ToolCall) -> str | None:
+    if call.arguments["text"] == "secret":
+        raise RuntimeError("Hands off!")
+    return None
+
+
+# When the check itself goes wrong, the tool must not run either
+@pytest.mark.parametrize("before_tool_call", [refuse, crash])
+def test_before_tool_call_can_block_a_tool(
+    faux: Faux, before_tool_call: BeforeToolCall
+):
+    texts = []
+    faux.call_tools(("echo", {"text": "secret"}), ("echo", {"text": "Hello"}))
+    faux.say("Done")
+
+    agent = Agent(faux.stream, "", [recording_tool(texts)], before_tool_call)
+    events = run(agent, "Go", faux)
+
+    assert texts == ["Hello"]
+    blocked, allowed = faux.contexts[1].messages[-2:]
+    assert blocked.role == "toolResult"
+    assert blocked.is_error is True
+    assert "Hands off!" in blocked.content
+    assert allowed == ToolResultMessage(
+        tool_call_id="call_2", content="Hello", is_error=False
+    )
+    assert_complete(events)
+
+
+def test_before_tool_call_only_sees_calls_that_can_run(faux: Faux):
+    seen = []
+
+    async def before_tool_call(call: ToolCall) -> str | None:
+        seen.append(call.id)
+        return None
+
+    faux.call_tools(
+        ("sing", {"text": "Hello"}),
+        ("echo", {}),
+        ("echo", "null"),
+        ("echo", {"text": "Hello"}),
+    )
+    faux.say("Done")
+
+    tools = [echo_tool(say_it_back)]
+    run(Agent(faux.stream, "", tools, before_tool_call), "Go", faux)
+
+    assert seen == ["call_4"]
+
+
 def test_tool_calls_in_a_failed_reply_do_not_run(faux: Faux):
     texts = []
-
-    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
-        texts.append(arguments.text)
-        return arguments.text
-
     faux.fail("the connection closed", ("echo", {"text": "Hello"}))
 
-    events = run(Agent(faux.stream, "", [echo_tool(echo)]), "Go", faux)
+    events = run(Agent(faux.stream, "", [recording_tool(texts)]), "Go", faux)
 
     assert texts == []
     assert [event.type for event in events[-2:]] == ["turn_end", "agent_end"]

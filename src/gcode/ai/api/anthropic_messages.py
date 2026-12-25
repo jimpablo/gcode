@@ -116,10 +116,7 @@ async def _read_reply(
                     part = parts.get(event.index)
                     json_text = arguments.get(event.index)
                     if part and part.type == "toolCall" and json_text:
-                        value = json.loads(json_text)
-                        if not isinstance(value, dict):
-                            raise TypeError(f"Bad arguments for {part.name}: {value}")
-                        part.arguments = value
+                        _fill_in_arguments(part, json_text)
                 case "message_delta":
                     _record_usage(event.usage, reply.usage)
                     reason = event.delta.stop_reason
@@ -147,6 +144,21 @@ def _start_part(event: RawContentBlockStartEvent) -> AssistantContent | None:
         case _:
             # gcode does not ask for any other kind
             return None
+
+
+def _fill_in_arguments(call: ToolCall, json_text: str) -> None:
+    """Read the arguments. If they are broken, note why, so the model can hear it."""
+    try:
+        value = json.loads(json_text)
+        if not isinstance(value, dict):
+            raise TypeError("not a JSON object")
+        # Python reads some values that cannot be sent back, such as NaN or half an
+        # emoji. That would break the next request, so try it now.
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
+        call.arguments = value
+    except (ValueError, TypeError) as error:
+        call.arguments = {}
+        call.arguments_error = f"{error}\n\nReceived arguments:\n{json_text}"
 
 
 def _record_usage(reported: ApiUsage | MessageDeltaUsage | None, usage: Usage) -> None:
