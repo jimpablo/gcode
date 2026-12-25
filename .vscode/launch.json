@@ -2,17 +2,24 @@
     "version": "0.2.0",
     "configurations": [
         {
-            // Same as running: gcode "你好，你是什么模型"
+            // Same as running: gcode "<your prompt>"
             "name": "gcode: ask one question",
             "type": "debugpy",
             "request": "launch",
             "python": "${workspaceFolder}/.venv/bin/python",
             "program": "${workspaceFolder}/.venv/bin/gcode",
-            "args": ["你好，你是什么模型"],
+            "args": ["${input:prompt}"],
             "cwd": "${workspaceFolder}",
             "envFile": "${workspaceFolder}/.env",
             "console": "integratedTerminal",
             "justMyCode": true
+        }
+    ],
+    "inputs": [
+        {
+            "id": "prompt",
+            "type": "promptString",
+            "description": "Prompt for gcode"
         }
     ]
 }
