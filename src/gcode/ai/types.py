@@ -82,7 +82,7 @@ class AssistantMessage(BaseModel):
 
     @property
     def failed(self) -> bool:
-        """The reply broke off, maybe in the middle of a sentence or a Tool Call."""
+        """True after an error or an abort, but not when the reply only got too long."""
         return self.stop_reason in ("error", "aborted")
 
 
@@ -116,6 +116,13 @@ class Context(BaseModel):
     tools: Sequence[Tool]
 
 
+class StartEvent(BaseModel):
+    """The reply begins. `partial` is still empty, and it keeps growing."""
+
+    type: Literal["start"] = "start"
+    partial: AssistantMessage
+
+
 class TextDeltaEvent(BaseModel):
     """A new piece of text. `partial` is the reply so far, and it keeps growing."""
 
@@ -146,5 +153,8 @@ class ErrorEvent(BaseModel):
     message: AssistantMessage
 
 
-# Every reply ends with exactly one DoneEvent or ErrorEvent
-AssistantMessageEvent = TextDeltaEvent | ThinkingDeltaEvent | DoneEvent | ErrorEvent
+# A reply begins with a StartEvent, unless the request already fails. Every reply ends
+# with exactly one DoneEvent or ErrorEvent.
+AssistantMessageEvent = (
+    StartEvent | TextDeltaEvent | ThinkingDeltaEvent | DoneEvent | ErrorEvent
+)

@@ -55,10 +55,13 @@ class Agent:
         try:
             while (event := await events.get()) is not None:
                 yield event
-            # Raises the loop's error, if there was one
-            await run
+            # Raises the loop's error, if there was one. After an abort the task may count
+            # as cancelled. That is not an error: the Run has ended in order.
+            if not run.cancelled():
+                await run
         finally:
-            # The reader can also leave early. Never let a Run go on alone.
+            # The reader can also leave early. Never let a Run go on alone, even if this
+            # interrupts the cleanup after an abort.
             run.cancel()
             await asyncio.wait([run])
 

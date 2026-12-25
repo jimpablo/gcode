@@ -85,6 +85,7 @@ class FakeServer:
         omits_final_usage: bool = False,
         overlapping_tool_calls: bool = False,
         cut_off: bool = False,
+        waits_before_end: threading.Event | None = None,
     ) -> None:
         """Line up an answer. Each string is sent on its own, like a real model does.
 
@@ -102,6 +103,8 @@ class FakeServer:
         - `overlapping_tool_calls`: the next Tool Call starts before the last one has
           stopped.
         - `cut_off`: the connection closes before the answer is finished.
+
+        With `waits_before_end`, the server waits for this Event after the last part.
         """
         if stop_reason is None:
             stop_reason = "tool_use" if tool_calls else "end_turn"
@@ -142,6 +145,8 @@ class FakeServer:
             _sse("message_start", message=message),
             *_format_blocks(blocks, overlapping_tool_calls),
         ]
+        if waits_before_end:
+            pieces.append(waits_before_end)
         if cut_off:
             pieces.pop()
         else:

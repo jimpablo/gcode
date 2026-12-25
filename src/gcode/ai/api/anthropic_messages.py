@@ -26,6 +26,7 @@ from gcode.ai.types import (
     ErrorEvent,
     Message,
     Model,
+    StartEvent,
     StopReason,
     TextContent,
     TextDeltaEvent,
@@ -81,6 +82,7 @@ async def _read_reply(
             tools=[_to_api_tool(tool) for tool in context.tools],
             stream=True,
         )
+        yield StartEvent(partial=reply)
         async for event in events:
             match event.type:
                 case "message_start":

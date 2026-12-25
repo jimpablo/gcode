@@ -90,20 +90,11 @@ def test_timeout_stops_everything_the_command_started(gcode: Gcode, server: Fake
 
 
 @pytest.mark.parametrize(
-    ("number", "exit_code", "message"),
-    [
-        (signal.SIGINT, 130, "Stopped.\n"),
-        (signal.SIGTERM, 143, "Stopped.\n"),
-        # The terminal window is gone, so an attempt to print would only fail
-        (signal.SIGHUP, 129, ""),
-    ],
+    ("number", "exit_code"),
+    [(signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)],
 )
 def test_signal_stops_everything_the_command_started(
-    gcode: Gcode,
-    server: FakeServer,
-    number: signal.Signals,
-    exit_code: int,
-    message: str,
+    gcode: Gcode, server: FakeServer, number: signal.Signals, exit_code: int
 ):
     gcode.write_models({"fake": provider(server, "model")})
     server.call_tools(("bash", {"command": SLOW_COMMAND}))
@@ -116,7 +107,7 @@ def test_signal_stops_everything_the_command_started(
 
     assert process.returncode == exit_code
     assert stdout == ""
-    assert stderr == message
+    assert stderr == "Stopped.\n"
     assert_all_stopped(pids_file)
 
 
@@ -129,7 +120,7 @@ def test_closed_window_does_not_stop_gcode_after_nohup(
     server.call_tools(("bash", {"command": command}))
     server.say("Done")
 
-    # This is all that nohup does: the programs it starts ignore the signal
+    # nohup does the same: the programs it starts ignore the signal
     before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
     process = gcode.start("Go")
     signal.signal(signal.SIGHUP, before)
@@ -163,9 +154,7 @@ def test_cancelled_tool_stops_everything_the_command_started(
 
     async def leave_halfway() -> None:
         run = asyncio.create_task(use_the_tool())
-        async with asyncio.timeout(20):
-            while not pids_file.exists() or not pids_file.read_text(encoding="utf-8"):
-                await asyncio.sleep(0.01)
+        await asyncio.to_thread(wait_for_text, pids_file)
         assert not run.done()
 
     # At its end, asyncio.run cancels the tasks that are still running, and waits

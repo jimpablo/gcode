@@ -17,6 +17,7 @@ from gcode.ai.types import (
     DoneEvent,
     ErrorEvent,
     Model,
+    StartEvent,
     TextContent,
     TextDeltaEvent,
     ThinkingContent,
@@ -111,6 +112,7 @@ class Faux:
         message = AssistantMessage(
             provider=model.provider, api=model.api, model=model.id
         )
+        yield StartEvent(partial=message)
         if reply.thinking:
             thinking = ThinkingContent(thinking=reply.thinking, signature="signed")
             message.content.append(thinking)

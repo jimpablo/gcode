@@ -48,8 +48,9 @@ async def agent_loop(
     `emit` gets every Agent Event.
 
     To abort the Run, cancel the task of this loop. The loop then stops what it is
-    doing and still ends the Run in order: every Tool Call gets a Tool Result, the last
-    reply is marked as aborted, and the last event is `agent_end`.
+    doing and still ends the Run in order. The last reply is marked as aborted, and the
+    last Agent Event is `agent_end`. When the abort stops a tool, every Tool Call still
+    gets a Tool Result, and that last reply is empty: the model is not asked again.
     """
     new_messages: list[Message] = [prompt]
     emit(AgentStartEvent())
@@ -88,14 +89,17 @@ async def _ask_model(
     try:
         _raise_if_aborted()
         async for event in stream(model, context):
-            if event.type == "done" or event.type == "error":
-                reply = event.message
-            else:
-                reply = event.partial
-                if not started:
+            match event.type:
+                case "start":
+                    reply = event.partial
                     emit(MessageStartEvent(message=reply))
                     started = True
-                emit(MessageUpdateEvent(message=reply, assistant_message_event=event))
+                case "done" | "error":
+                    reply = event.message
+                case _:
+                    emit(
+                        MessageUpdateEvent(message=reply, assistant_message_event=event)
+                    )
     except asyncio.CancelledError:
         reply.stop_reason = "aborted"
     if not started:
@@ -118,7 +122,7 @@ async def _handle_tool_call(
     before_tool_call: BeforeToolCall | None,
     emit: AgentEventSink,
 ) -> ToolResultMessage:
-    """Run the tool, report what happens, and return the outcome."""
+    """Run the tool, report what happens, and return the Tool Result."""
     emit(
         ToolExecutionStartEvent(
             tool_call_id=call.id, tool_name=call.name, args=call.arguments
@@ -167,6 +171,9 @@ async def _run_tool(
 ) -> str:
     """Run the tool, unless something is wrong with the call or it is blocked."""
     _raise_if_aborted()
+    # The file tools never wait, so an abort cannot get through while they are busy. Give
+    # it a chance before the next tool starts. sleep(0) is too short for that.
+    await asyncio.sleep(0.001)
     if reply.stop_reason == "length":
         # Even arguments that look fine may miss their end
         raise ValueError(
@@ -180,6 +187,7 @@ async def _run_tool(
     arguments = tool.parameters.model_validate(call.arguments)
     if before_tool_call:
         reason = await before_tool_call(call)
+        _raise_if_aborted()
         if reason is not None:
             raise PermissionError(f"Tool {call.name} was blocked: {reason}")
     return await tool.execute(arguments, on_update)

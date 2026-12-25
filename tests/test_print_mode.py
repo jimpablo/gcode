@@ -6,7 +6,9 @@ import signal
 import subprocess
 import threading
 import time
+from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import Gcode, provider
@@ -114,7 +116,8 @@ def test_ctrl_c_stops_the_model_halfway(gcode: Gcode, server: FakeServer):
     process = gcode.start("Say hi")
     assert server.is_waiting.wait(timeout=20)
     process.send_signal(signal.SIGINT)
-    stdout, stderr = process.communicate(timeout=20)
+    # The server goes on by itself after 10 seconds. gcode must not wait for that.
+    stdout, stderr = process.communicate(timeout=5)
     never_sent.set()
 
     assert process.returncode == 130
@@ -133,28 +136,85 @@ def open_for_writing(pipe: Path) -> int:
             time.sleep(0.01)
 
 
-def test_ctrl_c_again_ends_gcode_even_when_it_is_stuck(
-    gcode: Gcode, server: FakeServer
-):
+@contextlib.contextmanager
+def busy_reading(
+    gcode: Gcode, server: FakeServer, *next_calls: tuple[str, dict[str, Any]]
+) -> Generator[subprocess.Popen[str]]:
+    """Start a gcode that reads a named pipe, and cannot do anything else meanwhile.
+
+    It goes on when the `with` block ends.
+    """
     gcode.write_models({"fake": provider(server, "model")})
-    # gcode waits for text from this pipe, and cannot do anything else meanwhile
     pipe = gcode.project / "pipe"
     os.mkfifo(pipe)
-    server.call_tools(("read", {"path": "pipe"}))
-
+    server.call_tools(("read", {"path": "pipe"}), *next_calls)
     process = gcode.start("Go")
     writing_end = open_for_writing(pipe)
     try:
-        # Two presses are enough, unless one comes just when gcode gets stuck. That one
-        # may not count, so press a few more times.
+        # This is more than fits into the pipe. So when it is written, gcode is reading.
+        os.set_blocking(writing_end, True)
+        os.write(writing_end, b"Hello\n" * 50_000)
+        yield process
+    finally:
+        os.close(writing_end)
+
+
+def test_ctrl_c_in_the_middle_of_a_file_tool_stops_the_next_ones(
+    gcode: Gcode, server: FakeServer
+):
+    write_call = ("write", {"path": "new.txt", "content": "Hello"})
+
+    with busy_reading(gcode, server, write_call) as process:
+        process.send_signal(signal.SIGINT)
+    _, stderr = process.communicate(timeout=20)
+
+    assert process.returncode == 130
+    assert stderr == "Stopped.\n"
+    assert not (gcode.project / "new.txt").exists()
+
+
+def test_ctrl_c_again_ends_gcode_even_when_it_is_stuck(
+    gcode: Gcode, server: FakeServer
+):
+    with busy_reading(gcode, server) as process:
+        # Two presses are enough, unless one comes just before gcode waits for more text.
+        # That one may not count, so press a few more times.
         for _ in range(5):
             process.send_signal(signal.SIGINT)
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=0.5)
         assert process.returncode == 130
-    finally:
-        # If gcode is still there, this lets it go on
-        os.close(writing_end)
+
+
+def test_closed_window_ends_gcode_even_when_it_is_stuck(
+    gcode: Gcode, server: FakeServer
+):
+    with busy_reading(gcode, server) as process:
+        # Twice for the same reason. Terminals often send it twice too.
+        for _ in range(2):
+            process.send_signal(signal.SIGHUP)
+            time.sleep(0.2)
+        # gcode cannot clean up, so the system ends it after a few seconds
+        assert process.wait(timeout=15) == -signal.SIGALRM
+
+
+def test_exit_code_is_right_when_nobody_reads_the_message(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    never_sent = threading.Event()
+    server.say("Hel", never_sent, "lo")
+
+    process = gcode.start("Say hi")
+    assert server.is_waiting.wait(timeout=20)
+    # In "gcode ... 2>&1 | tee log", Ctrl+C ends tee as well
+    assert process.stderr is not None
+    process.stderr.close()
+    process.send_signal(signal.SIGINT)
+    exit_code = process.wait(timeout=20)
+    never_sent.set()
+
+    assert exit_code == 130
 
 
 def test_model_option_splits_at_the_first_slash(gcode: Gcode, server: FakeServer):

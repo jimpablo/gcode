@@ -18,7 +18,13 @@ from gcode.agent.types import (
     ToolExecutionUpdateEvent,
     ToolUpdateCallback,
 )
-from gcode.ai.types import TextContent, ToolCall, ToolResultMessage, UserMessage
+from gcode.ai.types import (
+    AssistantMessage,
+    TextContent,
+    ToolCall,
+    ToolResultMessage,
+    UserMessage,
+)
 
 
 class EchoArguments(BaseModel):
@@ -82,7 +88,7 @@ def run_and_abort(
 ) -> list[AgentEvent]:
     """Carry out one Run, and abort it when this kind of Agent Event arrives.
 
-    A busy reader does not look at the next event before the whole Run is over.
+    A busy reader does not look at the next Agent Event before the Run is over.
     """
 
     async def collect() -> list[AgentEvent]:
@@ -98,6 +104,13 @@ def run_and_abort(
         return events
 
     return asyncio.run(collect())
+
+
+def last_reply(agent: Agent) -> AssistantMessage:
+    """Return the last message, and check that it is the model's."""
+    message = agent.messages[-1]
+    assert message.role == "assistant"
+    return message
 
 
 def describe(event: AgentEvent) -> str:
@@ -452,8 +465,7 @@ def test_abort_stops_the_model_halfway(faux: Faux, reader_is_busy: bool):
         "turn_end",
         "agent_end",
     ]
-    reply = agent.messages[-1]
-    assert reply.role == "assistant"
+    reply = last_reply(agent)
     assert reply.stop_reason == "aborted"
     assert reply.content[0] == TextContent(text="Hel")
 
@@ -498,8 +510,7 @@ def test_abort_stops_the_tool_and_all_that_should_follow(
         ),
     ]
     # The reply that asked for the tools was complete. An empty one records the abort.
-    reply = agent.messages[-1]
-    assert reply.role == "assistant"
+    reply = last_reply(agent)
     assert reply.stop_reason == "aborted"
     assert reply.content == []
 
@@ -514,9 +525,7 @@ def test_next_run_goes_on_after_an_abort(faux: Faux):
     run(agent, "Go on", faux)
 
     assert faux.contexts[1].messages == [*aborted_run, UserMessage(content="Go on")]
-    reply = agent.messages[-1]
-    assert reply.role == "assistant"
-    assert reply.stop_reason == "stop"
+    assert last_reply(agent).stop_reason == "stop"
 
 
 def test_second_abort_does_not_interrupt_the_cleanup(faux: Faux):
@@ -550,9 +559,42 @@ def test_abort_counts_when_the_tool_times_out_in_the_same_moment(faux: Faux):
 
     run(agent, "Go", faux)
 
-    reply = agent.messages[-1]
-    assert reply.role == "assistant"
-    assert reply.stop_reason == "aborted"
+    assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_abort_can_come_from_inside_a_tool(faux: Faux):
+    texts = []
+
+    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
+        texts.append(arguments.text)
+        agent.abort()
+        return arguments.text
+
+    faux.call_tools(("echo", {"text": "first"}), ("echo", {"text": "second"}))
+    agent = Agent(faux.stream, "", [echo_tool(echo)])
+
+    events = run(agent, "Go", faux)
+
+    assert texts == ["first"]
+    assert_complete(events)
+    assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_abort_can_come_from_inside_before_tool_call(faux: Faux):
+    texts = []
+
+    async def before_tool_call(call: ToolCall) -> str | None:
+        agent.abort()
+        return None
+
+    faux.call_tools(("echo", {"text": "Hello"}))
+    agent = Agent(faux.stream, "", [recording_tool(texts)], before_tool_call)
+
+    events = run(agent, "Go", faux)
+
+    assert texts == []
+    assert_complete(events)
+    assert last_reply(agent).stop_reason == "aborted"
 
 
 def test_run_stops_when_its_reader_leaves(faux: Faux):
@@ -585,7 +627,7 @@ def test_abort_in_the_moment_the_run_starts(faux: Faux):
             return [event async for event in agent.prompt("Go", faux.model)]
 
         reader = asyncio.create_task(read())
-        # Just enough time for the reader to ask for the first event
+        # Just enough time for the reader to ask for the first Agent Event
         await asyncio.sleep(0)
         agent.abort()
         return await reader
@@ -593,9 +635,7 @@ def test_abort_in_the_moment_the_run_starts(faux: Faux):
     events = asyncio.run(abort_at_once())
 
     assert_complete(events)
-    reply = agent.messages[-1]
-    assert reply.role == "assistant"
-    assert reply.stop_reason == "aborted"
+    assert last_reply(agent).stop_reason == "aborted"
 
 
 def test_abort_without_a_run_does_nothing(faux: Faux):
@@ -606,6 +646,4 @@ def test_abort_without_a_run_does_nothing(faux: Faux):
     run(agent, "Say hi", faux)
     agent.abort()
 
-    reply = agent.messages[-1]
-    assert reply.role == "assistant"
-    assert reply.stop_reason == "stop"
+    assert last_reply(agent).stop_reason == "stop"
