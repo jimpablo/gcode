@@ -1,6 +1,6 @@
 # gcode
 
-A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). So far it can carry out one request, and read, write and edit files to do so. It cannot run commands yet; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
+A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). So far it can carry out one request. To do so, it reads, writes and edits files, and runs commands. See the [issues](https://github.com/jimpablo/gcode/issues) for progress.
 
 ## Install
 
@@ -42,14 +42,17 @@ Then ask for something:
 ```sh
 uv run gcode "What does README.md say about layers?"
 uv run gcode "Change Hi to Hello in hello.py"
+uv run gcode "Run the tests and tell me what is wrong"
 uv run gcode --model anthropic/claude-sonnet-5-6 "Hello"
 ```
 
-gcode works in the folder you start it from. The model picks the files to read and change. It can read any file that you can, and what it reads goes to your provider.
+gcode works in the folder you start it from. The model picks the files to read and change, and the commands to run. It can read any file that you can. What it reads, and what the commands print, goes to your provider.
 
-**gcode does not ask before it changes a file.** It can change any file that you can, also outside the folder. Try it in a folder where nothing can get lost, or commit your work first.
+**gcode does not ask before it changes a file or runs a command.** It can do anything that you can do in a terminal, also outside the folder: delete files, install programs, or send data over the network. Try it in a practice folder first, where nothing can get lost.
 
-gcode uses the first model in the file unless you pass `--model`. It prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model reads or changes. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
+Commands run in bash, and have no time limit unless the model sets one. Output is cut to the last 2000 lines or 50KB. The full output then stays in your temp folder, in a file called `gcode-bash-….log`.
+
+gcode uses the first model in the file unless you pass `--model`. It prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model changes or which commands it runs. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
 ## Develop
 

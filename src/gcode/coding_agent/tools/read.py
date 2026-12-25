@@ -5,12 +5,9 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from gcode.agent.types import ToolUpdateCallback
+from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
 from gcode.coding_agent.tools.path_utils import resolve_to_cwd
 from gcode.coding_agent.types import ToolDefinition
-
-# One call shows no more than this
-MAX_LINES = 2000
-MAX_KB = 50
 
 
 class ReadArguments(BaseModel):
