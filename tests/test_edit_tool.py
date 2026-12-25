@@ -154,3 +154,22 @@ def test_model_can_copy_windows_line_ends(gcode: Gcode, server: FakeServer):
     use_tool(gcode, server, "edit", {"path": "windows.txt", "edits": edits})
 
     assert file.read_bytes() == b"1\r\n2\r\n3\r\n4"
+
+
+def test_edit_that_changes_nothing_is_an_error(gcode: Gcode, server: FakeServer):
+    file = gcode.project / "windows.txt"
+    file.write_bytes(b"one\r\ntwo\r\n")
+
+    # An edit keeps the line ends, so the second one cannot change anything either
+    same_text, other_line_ends = use_tool(
+        gcode,
+        server,
+        "edit",
+        {"path": "windows.txt", "edits": [edit("one", "one")]},
+        {"path": "windows.txt", "edits": [edit("one\r\ntwo", "one\ntwo")]},
+    )
+
+    assert file.read_bytes() == b"one\r\ntwo\r\n"
+    for tool_result in (same_text, other_line_ends):
+        assert tool_result["is_error"] is True
+        assert tool_result["content"] == "No changes made to windows.txt"
