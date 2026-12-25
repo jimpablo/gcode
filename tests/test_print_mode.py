@@ -37,9 +37,9 @@ def test_model_knows_the_tools_and_the_folder(gcode: Gcode, server: FakeServer):
     gcode.run("Say hi")
 
     body = server.requests[0].body
-    assert [tool["name"] for tool in body["tools"]] == ["read"]
+    assert [tool["name"] for tool in body["tools"]] == ["read", "write", "edit"]
     assert "\n- read: " in body["system"]
-    # The rule that belongs to read, and one that belongs to no tool
+    # A rule that belongs to read, and one that belongs to no tool
     assert "\n- Look at files with your tools" in body["system"]
     assert "\n- Be concise." in body["system"]
     assert str(gcode.project) in body["system"]

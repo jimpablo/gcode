@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from conftest import Gcode, provider
+from conftest import Gcode, provider, use_tool
 from fake_server import FakeServer
 
 
@@ -61,13 +61,7 @@ def test_missing_file_does_not_stop_the_run(gcode: Gcode, server: FakeServer):
 def read(
     gcode: Gcode, server: FakeServer, *calls: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """Let the model use read with these arguments, and return what it gets back."""
-    gcode.write_models({"fake": provider(server, "model")})
-    server.call_tools(*[("read", arguments) for arguments in calls])
-    server.say("Done")
-    result = gcode.run("Go")
-    assert result.returncode == 0
-    return server.requests[1].body["messages"][-1]["content"]
+    return use_tool(gcode, server, "read", *calls)
 
 
 def test_reads_a_part_of_a_file(gcode: Gcode, server: FakeServer):

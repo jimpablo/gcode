@@ -1,6 +1,6 @@
 # gcode
 
-A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). So far it can answer one question, and read files to do so. It cannot change files or run commands yet; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
+A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). So far it can carry out one request, and read, write and edit files to do so. It cannot run commands yet; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
 
 ## Install
 
@@ -37,16 +37,19 @@ List your providers and models in `~/.gcode/models.json`:
 - `maxTokens` is the longest reply to ask for. It is optional; the default is 16384.
 - To keep the file somewhere else, set `GCODE_HOME` to that folder.
 
-Then ask something:
+Then ask for something:
 
 ```sh
 uv run gcode "What does README.md say about layers?"
+uv run gcode "Change Hi to Hello in hello.py"
 uv run gcode --model anthropic/claude-sonnet-5-6 "Hello"
 ```
 
-gcode works in the folder you start it from. The model picks the files to read. It can read any file that you can, and what it reads goes to your provider.
+gcode works in the folder you start it from. The model picks the files to read and change. It can read any file that you can, and what it reads goes to your provider.
 
-gcode uses the first model in the file unless you pass `--model`. It prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model reads. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
+**gcode does not ask before it changes a file.** It can change any file that you can, also outside the folder. Try it in a folder where nothing can get lost, or commit your work first.
+
+gcode uses the first model in the file unless you pass `--model`. It prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model reads or changes. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
 ## Develop
 

@@ -5,6 +5,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from gcode.agent.types import ToolUpdateCallback
+from gcode.coding_agent.tools.path_utils import resolve_to_cwd
 from gcode.coding_agent.types import ToolDefinition
 
 # One call shows no more than this
@@ -26,8 +27,7 @@ def create_read_tool(cwd: Path) -> ToolDefinition:
     """Make a read tool. Relative paths start at `cwd`."""
 
     async def execute(arguments: ReadArguments, _: ToolUpdateCallback) -> str:
-        # An absolute path wins: joining it to `cwd` gives only the absolute path
-        path = cwd / Path(arguments.path).expanduser()
+        path = resolve_to_cwd(arguments.path, cwd)
         return _read_lines(path, arguments.offset, arguments.limit)
 
     return ToolDefinition(
