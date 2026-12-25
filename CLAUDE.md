@@ -17,4 +17,4 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - Write commits, PRs, issues, the README and code comments in short, plain English.
 - Commit messages and PR titles follow Conventional Commits, e.g. `feat: add read tool`.
 - PR bodies follow the `/pr` skill's template. When there is a ticket, the first line is `Closes #<ticket>`.
-- When a PR or issue adds or changes how parts fit together, start it (in a PR, the Summary) with a Mermaid diagram that has a one-line caption and simple labels. Small tasks can go without one.
+- When it helps a PR or issue, explain the change visually, in whatever form fits: a diagram, a table, real output, a link to an interactive page. It should make sense at a glance.
