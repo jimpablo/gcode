@@ -52,7 +52,15 @@ gcode works in the folder you start it from. The model picks the files to read a
 
 Commands run in bash, and have no time limit unless the model sets one. Output is cut to the last 2000 lines or 50KB. The full output then stays in your temp folder, in a file called `gcode-bash-….log`.
 
-gcode uses the first model in the file unless you pass `--model`. It prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model changes or which commands it runs. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
+gcode uses the first model in the file unless you pass `--model`. To see the names you can pass, run:
+
+```sh
+uv run gcode models
+```
+
+It prints one model per line, like `anthropic/claude-sonnet-5-6`. It only reads the file and does not contact any provider.
+
+gcode prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model changes or which commands it runs. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
 ## Develop
 
