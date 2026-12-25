@@ -1,7 +1,7 @@
 """The loop that carries out one Run. It keeps nothing between Runs."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 from gcode.agent.types import (
     AgentEndEvent,
@@ -36,7 +36,7 @@ async def agent_loop(
     model: Model,
     stream: StreamFn,
     system_prompt: str,
-    tools: list[AgentTool],
+    tools: Sequence[AgentTool],
 ) -> AsyncIterator[AgentEvent]:
     """Answer the prompt. `history` holds the messages from earlier Runs.
 
@@ -91,7 +91,7 @@ def _get_tool_calls(reply: AssistantMessage) -> list[ToolCall]:
 
 
 async def _handle_tool_call(
-    call: ToolCall, tools: list[AgentTool], tool_results: list[ToolResultMessage]
+    call: ToolCall, tools: Sequence[AgentTool], tool_results: list[ToolResultMessage]
 ) -> AsyncIterator[AgentEvent]:
     """Run the tool, report what happens, and add the outcome to `tool_results`."""
     yield ToolExecutionStartEvent(
@@ -132,7 +132,7 @@ async def _handle_tool_call(
 
 
 async def _run_tool(
-    call: ToolCall, tools: list[AgentTool], on_update: ToolUpdateCallback
+    call: ToolCall, tools: Sequence[AgentTool], on_update: ToolUpdateCallback
 ) -> str:
     """Find the tool, check the arguments, and run it."""
     for tool in tools:

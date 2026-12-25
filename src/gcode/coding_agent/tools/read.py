@@ -4,7 +4,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from gcode.agent.types import AgentTool, ToolUpdateCallback
+from gcode.agent.types import ToolUpdateCallback
+from gcode.coding_agent.types import ToolDefinition
 
 # One call shows no more than this
 MAX_LINES = 2000
@@ -21,7 +22,7 @@ class ReadArguments(BaseModel):
     )
 
 
-def create_read_tool(cwd: Path) -> AgentTool:
+def create_read_tool(cwd: Path) -> ToolDefinition:
     """Make a read tool. Relative paths start at `cwd`."""
 
     async def execute(arguments: ReadArguments, _: ToolUpdateCallback) -> str:
@@ -29,7 +30,7 @@ def create_read_tool(cwd: Path) -> AgentTool:
         path = cwd / Path(arguments.path).expanduser()
         return _read_lines(path, arguments.offset, arguments.limit)
 
-    return AgentTool(
+    return ToolDefinition(
         name="read",
         description=(
             f"Read a text file. One call shows at most {MAX_LINES} lines or {MAX_KB}KB. "
@@ -37,6 +38,10 @@ def create_read_tool(cwd: Path) -> AgentTool:
         ),
         parameters=ReadArguments,
         execute=execute,
+        prompt_guidelines=[
+            "Look at files with your tools instead of guessing what is in them."
+        ],
+        shown_argument="path",
     )
 
 

@@ -29,7 +29,9 @@ async def run_print_mode(session: AgentSession, prompt: str) -> int:
                 print(f"Error: {event.message.error_message}", file=sys.stderr)
                 exit_code = 1
         elif event.type == "tool_execution_start":
-            target = event.args.get("path", "")
+            tool = session.get_tool_definition(event.tool_name)
+            # The model can ask for a tool that does not exist
+            target = event.args.get(tool.shown_argument, "") if tool else ""
             print(
                 f"{event.tool_name} {target} ... ", end="", file=sys.stderr, flush=True
             )
