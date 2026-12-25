@@ -1,0 +1,31 @@
+[project]
+name = "gcode"
+version = "0.1.0"
+description = "A minimal coding agent for your terminal, layered after pi."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+gcode = "gcode.coding_agent.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "import-linter>=2.18",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+]
+
+# Listed from top to bottom: a layer may import the ones below it, never the ones above
+[tool.importlinter]
+root_package = "gcode"
+
+[[tool.importlinter.contracts]]
+name = "Layers only import downwards"
+type = "layers"
+layers = ["gcode.coding_agent", "gcode.agent", "gcode.ai"]
