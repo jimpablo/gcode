@@ -50,6 +50,9 @@ def test_model_knows_the_tools_and_the_folder(gcode: Gcode, server: FakeServer):
     body = server.requests[0].body
     assert [tool["name"] for tool in body["tools"]] == ["read"]
     assert "\n- read: " in body["system"]
+    # The rule that belongs to read, and one that belongs to no tool
+    assert "\n- Look at files with your tools" in body["system"]
+    assert "\n- Be concise." in body["system"]
     assert str(gcode.project) in body["system"]
 
 
@@ -79,6 +82,19 @@ def test_text_does_not_end_in_blank_lines(gcode: Gcode, server: FakeServer):
     result = gcode.run("Go")
 
     assert result.stdout == "Once more.\nOne\n\nTwo\n"
+
+
+def test_shows_a_tool_that_does_not_exist(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.call_tools(("guess", {"path": "hello.py"}))
+    server.say("I can only read.")
+
+    result = gcode.run("Go")
+
+    assert result.returncode == 0
+    assert result.stdout == "I can only read.\n"
+    assert result.stderr.startswith("guess ")
+    assert "failed: Tool guess not found\n" in result.stderr
 
 
 def test_model_error_goes_to_stderr(gcode: Gcode, server: FakeServer):

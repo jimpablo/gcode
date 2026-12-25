@@ -1,6 +1,6 @@
 """The Agent remembers the conversation and starts Runs."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 from gcode.agent.agent_loop import agent_loop
 from gcode.agent.types import AgentEvent, AgentTool, StreamFn
@@ -9,7 +9,7 @@ from gcode.ai.types import Message, Model, UserMessage
 
 class Agent:
     def __init__(
-        self, stream: StreamFn, system_prompt: str, tools: list[AgentTool]
+        self, stream: StreamFn, system_prompt: str, tools: Sequence[AgentTool]
     ) -> None:
         self.messages: list[Message] = []
         self._stream = stream
