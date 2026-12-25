@@ -1,4 +1,4 @@
-# 依次跑完所有检查，有一项失败就停下
+# Run every check in order and stop at the first failure
 .PHONY: check
 check:
 	uv run ruff format --check

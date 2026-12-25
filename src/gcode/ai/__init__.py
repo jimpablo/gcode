@@ -1,1 +1,1 @@
-"""AI 层：只管和模型通信，不知道有 agent。"""
+"""AI layer: only talks to models. It does not know about agents."""

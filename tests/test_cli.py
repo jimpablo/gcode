@@ -1,10 +1,10 @@
-"""像用户一样启动真正的 gcode 命令，检查看得到的结果。"""
+"""Run the real gcode command like a user does, and check what the user sees."""
 
 import subprocess
 import sys
 from pathlib import Path
 
-# uv 把 gcode 命令和 python 装在同一个文件夹里
+# uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
 
 

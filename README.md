@@ -1,10 +1,10 @@
 # gcode
 
-用 Python 写的 coding agent，分层和名字照着 [pi](https://github.com/earendil-works/pi)。现在只有项目骨架，功能还在做，进度见 [Issues](https://github.com/jimpablo/gcode/issues)。
+A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). Only the project skeleton exists so far; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
 
-## 安装
+## Install
 
-先装好 [uv](https://docs.astral.sh/uv/getting-started/installation/)，它会自动准备合适的 Python。然后运行：
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. It gets the right Python version for you. Then run:
 
 ```sh
 git clone https://github.com/jimpablo/gcode.git
@@ -13,22 +13,22 @@ uv sync
 uv run gcode --help
 ```
 
-## 开发
+## Develop
 
-改完代码后，用一条命令跑完所有检查：
+Run every check with one command:
 
 ```sh
 make check
 ```
 
-它依次检查代码规范（ruff）、类型（ty）、分层（import-linter）和测试（pytest），有一项失败就停下。每个 PR 也会自动跑这条命令。
+It checks code style (ruff), types (ty), layers (import-linter) and tests (pytest), and stops at the first failure. Every PR runs the same command.
 
-代码分三层，只能从上往下引用：
+The code has three layers. Each layer may only import the ones below it:
 
-| 层 | 负责什么 |
+| Layer | What it does |
 | --- | --- |
-| `coding_agent` | 把通用的 agent 变成会写代码的产品 |
-| `agent` | 反复问模型、执行工具 |
-| `ai` | 只管和模型通信 |
+| `coding_agent` | Turns the general agent into a coding product |
+| `agent` | Asks the model and runs tools |
+| `ai` | Only talks to models |
 
-术语见 [GLOSSARY.md](GLOSSARY.md)。
+See [GLOSSARY.md](GLOSSARY.md) for the project's terms (in Chinese).

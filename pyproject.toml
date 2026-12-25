@@ -21,7 +21,7 @@ dev = [
     "ty>=1.5.0",
 ]
 
-# 从上到下排列：上面的层可以引用下面的层，反过来就报错
+# Listed from top to bottom: a layer may import the ones below it, never the ones above
 [tool.importlinter]
 root_package = "gcode"
 

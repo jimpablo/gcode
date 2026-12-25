@@ -1,4 +1,4 @@
-"""gcode 命令的入口：解析命令行参数。"""
+"""Where the gcode command starts: reads the command-line arguments."""
 
 import argparse
 

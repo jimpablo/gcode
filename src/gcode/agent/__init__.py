@@ -1,1 +1,1 @@
-"""Agent 层：反复问模型、执行工具，不知道具体有哪些工具。"""
+"""Agent layer: asks the model and runs tools. It does not know which tools exist."""
