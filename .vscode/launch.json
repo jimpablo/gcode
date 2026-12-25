@@ -2,16 +2,14 @@
     "version": "0.2.0",
     "configurations": [
         {
-            // Same as running: gcode "<your question>" in the practice folder
+            // Same as running: gcode "<your prompt>"
             "name": "gcode: ask one question",
             "type": "debugpy",
             "request": "launch",
             "python": "${workspaceFolder}/.venv/bin/python",
             "program": "${workspaceFolder}/.venv/bin/gcode",
-            "args": ["${input:question}"],
-            // Outside this repo, so the model works on practice files, not on gcode's own code
-            "cwd": "/tmp/gcode-practice",
-            "preLaunchTask": "reset practice folder",
+            "args": ["${input:prompt}"],
+            "cwd": "${workspaceFolder}",
             "envFile": "${workspaceFolder}/.env",
             "console": "integratedTerminal",
             "justMyCode": true
@@ -19,10 +17,9 @@
     ],
     "inputs": [
         {
-            "id": "question",
+            "id": "prompt",
             "type": "promptString",
-            "description": "What do you want to ask gcode?",
-            "default": "What does hello.py print?"
+            "description": "Prompt for gcode"
         }
     ]
 }
