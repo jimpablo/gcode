@@ -1,6 +1,7 @@
 """Check what gcode sends and understands in the Anthropic Messages format."""
 
 import asyncio
+import threading
 
 import pytest
 from conftest import Gcode, provider
@@ -12,28 +13,8 @@ from gcode.ai.types import (
     AssistantMessage,
     Message,
     Model,
+    Usage,
 )
-
-
-def test_input_tokens_can_arrive_at_the_end(gcode: Gcode, server: FakeServer):
-    gcode.write_models({"fake": provider(server, "model")})
-    server.say("Hello", input_tokens=11, output_tokens=22, counts_input_last=True)
-
-    result = gcode.run("Say hi")
-
-    assert result.stderr.startswith("Tokens: 11 input, 22 output")
-
-
-def test_reply_is_complete_without_a_final_token_count(
-    gcode: Gcode, server: FakeServer
-):
-    gcode.write_models({"fake": provider(server, "model")})
-    server.say("Hello", input_tokens=11, omits_final_usage=True)
-
-    result = gcode.run("Say hi")
-
-    assert result.returncode == 0
-    assert result.stderr.startswith("Tokens: 11 input, 0 output")
 
 
 def test_refusal_is_an_error(gcode: Gcode, server: FakeServer):
@@ -61,7 +42,7 @@ def test_answer_can_begin_in_the_start_event(gcode: Gcode, server: FakeServer):
 
     result = gcode.run("Say hi")
 
-    assert result.stdout == "Let me look.\nHello\n"
+    assert result.stdout == "Hello\n"
     thinking, text, _ = server.requests[1].body["messages"][1]["content"]
     assert thinking["thinking"] == "I need the file."
     assert thinking["signature"] == "signed"
@@ -76,8 +57,6 @@ def test_arguments_that_are_no_object_do_not_crash(gcode: Gcode, server: FakeSer
 
     assert result.returncode == 1
     assert "Error: " in result.stderr
-    # The token count comes with agent_end, the last Agent Event
-    assert "Tokens: " in result.stderr
     assert "Traceback" not in result.stderr
 
 
@@ -149,9 +128,8 @@ def test_all_tool_results_go_back_in_one_message(
 # The gcode command does not show the rest, so these tests ask the Agent
 
 
-def ask(server: FakeServer, *prompts: str) -> list[Message]:
-    """Start one Run for each prompt, and return the whole conversation."""
-    model = Model(
+def fake_model(server: FakeServer) -> Model:
+    return Model(
         provider="fake",
         id="fake-model",
         api="anthropic-messages",
@@ -159,15 +137,73 @@ def ask(server: FakeServer, *prompts: str) -> list[Message]:
         api_key="test-key",
         max_tokens=100,
     )
+
+
+def ask(server: FakeServer, *prompts: str) -> list[Message]:
+    """Start one Run for each prompt, and return the whole conversation."""
     agent = Agent(stream, "", [])
 
     async def run_all() -> None:
         for prompt in prompts:
-            async for _ in agent.prompt(prompt, model):
+            async for _ in agent.prompt(prompt, fake_model(server)):
                 pass
 
     asyncio.run(run_all())
     return agent.messages
+
+
+def test_text_is_passed_on_while_it_arrives(server: FakeServer):
+    first_part_seen = threading.Event()
+    server.say("Hello", first_part_seen, " world")
+    parts = []
+
+    async def run() -> None:
+        # The server waits longer than this before it sends the rest on its own
+        async with asyncio.timeout(5):
+            async for event in Agent(stream, "", []).prompt("Hi", fake_model(server)):
+                if event.type == "message_update":
+                    update = event.assistant_message_event
+                    if update.type == "text_delta":
+                        parts.append(update.delta)
+                        first_part_seen.set()
+
+    asyncio.run(run())
+
+    assert parts == ["Hello", " world"]
+
+
+def test_reply_records_its_tokens(server: FakeServer):
+    server.say(
+        "Hello",
+        input_tokens=11,
+        output_tokens=22,
+        cache_read_tokens=33,
+        cache_write_tokens=44,
+    )
+
+    reply = ask(server, "Say hi")[-1]
+
+    assert isinstance(reply, AssistantMessage)
+    assert reply.usage == Usage(input=11, output=22, cache_read=33, cache_write=44)
+
+
+def test_input_tokens_can_arrive_at_the_end(server: FakeServer):
+    server.say("Hello", input_tokens=11, output_tokens=22, counts_input_last=True)
+
+    reply = ask(server, "Say hi")[-1]
+
+    assert isinstance(reply, AssistantMessage)
+    assert reply.usage == Usage(input=11, output=22)
+
+
+def test_reply_is_complete_without_a_final_token_count(server: FakeServer):
+    server.say("Hello", input_tokens=11, omits_final_usage=True)
+
+    reply = ask(server, "Say hi")[-1]
+
+    assert isinstance(reply, AssistantMessage)
+    assert reply.stop_reason == "stop"
+    assert reply.usage == Usage(input=11, output=0)
 
 
 def test_reply_records_where_it_came_from(server: FakeServer):
