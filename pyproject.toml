@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "A minimal coding agent for your terminal, layered after pi."
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "anthropic>=2.25.0",
+    "pydantic>=2.14.4",
+]
 
 [project.scripts]
 gcode = "gcode.coding_agent.cli:main"

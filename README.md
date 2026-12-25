@@ -1,6 +1,6 @@
 # gcode
 
-A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). Only the project skeleton exists so far; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
+A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). So far it can answer one question. It cannot use tools yet; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
 
 ## Install
 
@@ -12,6 +12,39 @@ cd gcode
 uv sync
 uv run gcode --help
 ```
+
+## Use
+
+List your providers and models in `~/.gcode/models.json`:
+
+```json
+{
+  "providers": {
+    "anthropic": {
+      "baseUrl": "https://api.anthropic.com",
+      "api": "anthropic-messages",
+      "apiKey": "$ANTHROPIC_API_KEY",
+      "models": [
+        { "id": "claude-sonnet-5-6", "maxTokens": 32000 }
+      ]
+    }
+  }
+}
+```
+
+- `api` is the format the provider speaks. Only `anthropic-messages` works so far, and many providers offer it.
+- `apiKey` can be `$NAME`. gcode then reads the key from that environment variable.
+- `maxTokens` is the longest reply to ask for. It is optional; the default is 16384.
+- To keep the file somewhere else, set `GCODE_HOME` to that folder.
+
+Then ask something:
+
+```sh
+uv run gcode "Explain what a coding agent is in one sentence"
+uv run gcode --model anthropic/claude-sonnet-5-6 "Hello"
+```
+
+gcode uses the first model in the file unless you pass `--model`. The answer goes to stdout. Errors and the token count go to stderr, so `gcode "..." > answer.txt` saves only the answer. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
 ## Develop
 
