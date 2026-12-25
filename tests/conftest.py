@@ -57,6 +57,18 @@ class Gcode:
         return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
 
+def use_tool(
+    gcode: Gcode, server: FakeServer, name: str, *calls: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Let the model use a tool with these arguments, and return what it gets back."""
+    gcode.write_models({"fake": provider(server, "model")})
+    server.call_tools(*[(name, arguments) for arguments in calls])
+    server.say("Done")
+    result = gcode.run("Go")
+    assert result.returncode == 0
+    return server.requests[1].body["messages"][-1]["content"]
+
+
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeServer]:
     # No proxy on the way to the fake server, for tests that do not start gcode
