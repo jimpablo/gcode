@@ -2,17 +2,27 @@
     "version": "0.2.0",
     "configurations": [
         {
-            // Same as running: gcode "你好，你是什么模型"
+            // Same as running: gcode "<your question>" in the practice folder
             "name": "gcode: ask one question",
             "type": "debugpy",
             "request": "launch",
             "python": "${workspaceFolder}/.venv/bin/python",
             "program": "${workspaceFolder}/.venv/bin/gcode",
-            "args": ["你好，你是什么模型"],
-            "cwd": "${workspaceFolder}",
+            "args": ["${input:question}"],
+            // Outside this repo, so the model works on practice files, not on gcode's own code
+            "cwd": "/tmp/gcode-practice",
+            "preLaunchTask": "reset practice folder",
             "envFile": "${workspaceFolder}/.env",
             "console": "integratedTerminal",
             "justMyCode": true
+        }
+    ],
+    "inputs": [
+        {
+            "id": "question",
+            "type": "promptString",
+            "description": "What do you want to ask gcode?",
+            "default": "What does hello.py print?"
         }
     ]
 }
