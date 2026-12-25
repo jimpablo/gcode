@@ -34,11 +34,11 @@ class ModelsFile(BaseModel):
 def list_models() -> list[str]:
     """Name every Model in models.json, the way `select_model` takes it."""
     config = _read_models_file(_models_path())
-    return [
-        f"{provider_name}/{entry.id}"
-        for provider_name, provider in config.providers.items()
-        for entry in provider.models
-    ]
+    names = []
+    for provider_name, provider in config.providers.items():
+        for entry in provider.models:
+            names.append(f"{provider_name}/{entry.id}")
+    return names
 
 
 def select_model(name: str | None = None) -> Model:
