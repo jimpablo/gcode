@@ -171,6 +171,13 @@ def test_run_ends_with_agent_end_when_the_model_fails(faux: Faux):
     ]
 
 
+def test_error_in_the_loop_reaches_the_reader(faux: Faux):
+    # No reply is lined up, so the made-up model raises an error. A real one never does
+    # that, but a bug in the loop must not go unnoticed.
+    with pytest.raises(AssertionError, match="asked once more than expected"):
+        run(Agent(faux.stream, "", []), "Say hi", faux)
+
+
 def test_run_with_a_tool_reports_agent_events_in_order(faux: Faux):
     async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
         on_update("Hel")
