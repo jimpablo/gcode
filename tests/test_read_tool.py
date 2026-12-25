@@ -94,6 +94,18 @@ def test_reads_a_part_of_a_file(gcode: Gcode, server: FakeServer):
     )
 
 
+def test_line_ends_stay_as_they_are(gcode: Gcode, server: FakeServer):
+    # Progress bars use a lone \r. Like for grep -n, it does not start a new line.
+    (gcode.project / "build.log").write_bytes(b"10%\r99%\ndone\r\n")
+
+    whole, second_line = read(
+        gcode, server, {"path": "build.log"}, {"path": "build.log", "offset": 2}
+    )
+
+    assert whole["content"] == "10%\r99%\ndone\r\n"
+    assert second_line["content"] == "done\r\n"
+
+
 def test_shows_at_most_2000_lines(gcode: Gcode, server: FakeServer):
     text = "".join(f"line {number}\n" for number in range(1, 2502))
     (gcode.project / "long.txt").write_text(text, encoding="utf-8")

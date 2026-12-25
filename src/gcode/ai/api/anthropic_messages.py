@@ -18,6 +18,7 @@ from anthropic.types import (
 from anthropic.types import Usage as ApiUsage
 
 from gcode.ai.types import (
+    AssistantContent,
     AssistantMessage,
     AssistantMessageEvent,
     Context,
@@ -67,7 +68,7 @@ async def _read_reply(
     """Send the request, and fill in `reply` while the answer arrives."""
     # Some Providers start a part before the last one is complete, so each event is
     # matched to its part by number
-    parts: dict[int, TextContent | ThinkingContent | ToolCall] = {}
+    parts: dict[int, AssistantContent] = {}
     # The arguments of a Tool Call arrive as pieces of one JSON text
     arguments: dict[int, str] = {}
     async with AsyncAnthropic(api_key=model.api_key, base_url=model.base_url) as client:
@@ -85,9 +86,16 @@ async def _read_reply(
                     _record_usage(event.message.usage, reply.usage)
                 case "content_block_start":
                     part = _start_part(event)
-                    if part:
-                        parts[event.index] = part
-                        reply.content.append(part)
+                    if part is None:
+                        continue
+                    parts[event.index] = part
+                    reply.content.append(part)
+                    # Most Providers start with nothing, but some gateways already
+                    # send the first piece here
+                    if part.type == "text" and part.text:
+                        yield TextDeltaEvent(delta=part.text, partial=reply)
+                    elif part.type == "thinking" and part.thinking:
+                        yield ThinkingDeltaEvent(delta=part.thinking, partial=reply)
                 case "content_block_delta":
                     part = parts.get(event.index)
                     delta = event.delta
@@ -108,7 +116,10 @@ async def _read_reply(
                     part = parts.get(event.index)
                     json_text = arguments.get(event.index)
                     if part and part.type == "toolCall" and json_text:
-                        part.arguments = json.loads(json_text)
+                        value = json.loads(json_text)
+                        if not isinstance(value, dict):
+                            raise TypeError(f"Bad arguments for {part.name}: {value}")
+                        part.arguments = value
                 case "message_delta":
                     _record_usage(event.usage, reply.usage)
                     reason = event.delta.stop_reason
@@ -118,20 +129,21 @@ async def _read_reply(
                         raise RuntimeError(f"The model stopped early: {reason}")
 
 
-def _start_part(
-    event: RawContentBlockStartEvent,
-) -> TextContent | ThinkingContent | ToolCall | None:
+def _start_part(event: RawContentBlockStartEvent) -> AssistantContent | None:
     """Make a new part of the reply. The next events fill it in."""
     block = event.content_block
     match block.type:
         case "text":
-            return TextContent(text="")
+            return TextContent(text=block.text or "")
         case "thinking":
-            return ThinkingContent(thinking="", signature="")
+            # The signature is None when a Provider does not sign the thinking
+            return ThinkingContent(
+                thinking=block.thinking or "", signature=block.signature or ""
+            )
         case "redacted_thinking":
             return ThinkingContent(thinking="", signature=block.data, redacted=True)
         case "tool_use":
-            return ToolCall(id=block.id, name=block.name, arguments=block.input)
+            return ToolCall(id=block.id, name=block.name, arguments=block.input or {})
         case _:
             # gcode does not ask for any other kind
             return None
@@ -165,10 +177,13 @@ def _to_api_tool(tool: Tool) -> ToolParam:
 
 def _to_api_messages(messages: list[Message]) -> list[MessageParam]:
     result: list[MessageParam] = []
-    # Tool Results wait here, because all those of one reply go into one message
     tool_results: list[ToolResultBlockParam] = []
     for message in messages:
         if message.role == "toolResult":
+            # All Tool Results of one reply go into the same message. The first one
+            # adds the message, and the others only join its list.
+            if not tool_results:
+                result.append({"role": "user", "content": tool_results})
             tool_results.append(
                 {
                     "type": "tool_result",
@@ -178,28 +193,24 @@ def _to_api_messages(messages: list[Message]) -> list[MessageParam]:
                 }
             )
             continue
-        if tool_results:
-            result.append({"role": "user", "content": tool_results})
-            tool_results = []
+        tool_results = []
         if message.role == "user":
             result.append({"role": "user", "content": message.content})
         # A failed reply is not finished, so the model never sees it
         elif message.stop_reason != "error":
             content = []
             for part in message.content:
-                # The official API refuses blank text, but some models send it
+                # Some models send blank text, but Anthropic refuses to get it back
                 if part.type == "text" and not part.text.strip():
                     continue
                 content.append(_to_api_content(part))
             if content:
                 result.append({"role": "assistant", "content": content})
-    if tool_results:
-        result.append({"role": "user", "content": tool_results})
     return result
 
 
 def _to_api_content(
-    part: TextContent | ThinkingContent | ToolCall,
+    part: AssistantContent,
 ) -> (
     TextBlockParam | ThinkingBlockParam | RedactedThinkingBlockParam | ToolUseBlockParam
 ):

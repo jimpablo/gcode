@@ -25,6 +25,7 @@ def create_read_tool(cwd: Path) -> AgentTool:
     """Make a read tool. Relative paths start at `cwd`."""
 
     async def execute(arguments: ReadArguments, _: ToolUpdateCallback) -> str:
+        # An absolute path wins: joining it to `cwd` gives only the absolute path
         path = cwd / Path(arguments.path).expanduser()
         return _read_lines(path, arguments.offset, arguments.limit)
 
@@ -41,33 +42,38 @@ def create_read_tool(cwd: Path) -> AgentTool:
 
 def _read_lines(path: Path, offset: int, limit: int) -> str:
     """Return the wanted lines, and say where to go on when there are more."""
-    with path.open(encoding="utf-8") as file:
-        lines = file.readlines()
-    if offset > 1 and offset > len(lines):
-        raise ValueError(
-            f"Offset {offset} is too high: the file has {len(lines)} lines"
-        )
+    lines: list[str] = []
+    total = 0
+    # Only \n ends a line, like in grep. Python would also count a lone \r.
+    with path.open(encoding="utf-8", newline="\n") as file:
+        # Count all lines, but keep only the wanted ones: the file may be huge
+        for line in file:
+            total += 1
+            if offset <= total < offset + min(limit, MAX_LINES):
+                lines.append(line)
+    # An empty file does not have a line 1 either, but reading it is fine
+    if offset > 1 and offset > total:
+        raise ValueError(f"Offset {offset} is too high: the file has {total} lines")
 
     shown: list[str] = []
     size = 0
-    # Lines count from 1, but a list counts from 0
-    for line in lines[offset - 1 :]:
+    for line in lines:
         size += len(line.encode())
-        if len(shown) == min(limit, MAX_LINES) or size > MAX_KB * 1024:
+        if size > MAX_KB * 1024:
             break
         shown.append(line)
 
     notes = []
     if lines and not shown:
-        # One line fills the whole limit. Show its beginning, or the model could never
-        # get past it.
-        beginning = lines[offset - 1].encode()[: MAX_KB * 1024]
+        # The first line alone is too long. Show its beginning, or the model could
+        # never get past it. "ignore" drops a character that the cut splits in two.
+        beginning = lines[0].encode()[: MAX_KB * 1024]
         shown.append(beginning.decode(errors="ignore") + "\n")
         notes.append(f"Line {offset} is cut after {MAX_KB}KB.")
     last = offset - 1 + len(shown)
-    if last < len(lines):
+    if last < total:
         notes.append(
-            f"Showing lines {offset}-{last} of {len(lines)}. "
+            f"Showing lines {offset}-{last} of {total}. "
             f"Use offset={last + 1} to continue."
         )
 

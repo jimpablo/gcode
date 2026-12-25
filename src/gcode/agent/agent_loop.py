@@ -72,7 +72,7 @@ async def agent_loop(
 
         tool_results: list[ToolResultMessage] = []
         for call in _get_tool_calls(reply):
-            async for event in _run_tool(call, tools, tool_results):
+            async for event in _handle_tool_call(call, tools, tool_results):
                 yield event
         yield TurnEndEvent(message=reply, tool_results=tool_results)
         new_messages += [reply, *tool_results]
@@ -90,10 +90,10 @@ def _get_tool_calls(reply: AssistantMessage) -> list[ToolCall]:
     return [part for part in reply.content if part.type == "toolCall"]
 
 
-async def _run_tool(
+async def _handle_tool_call(
     call: ToolCall, tools: list[AgentTool], tool_results: list[ToolResultMessage]
 ) -> AsyncIterator[AgentEvent]:
-    """Do what one Tool Call asks for, and add the outcome to `tool_results`."""
+    """Run the tool, report what happens, and add the outcome to `tool_results`."""
     yield ToolExecutionStartEvent(
         tool_call_id=call.id, tool_name=call.name, args=call.arguments
     )
@@ -101,7 +101,7 @@ async def _run_tool(
     # The tool runs on the side and puts its progress in a queue, so the progress
     # can be passed on while the tool is still busy. None says that it is finished.
     updates: asyncio.Queue[str | None] = asyncio.Queue()
-    task = asyncio.create_task(_execute(call, tools, updates.put_nowait))
+    task = asyncio.create_task(_run_tool(call, tools, updates.put_nowait))
     task.add_done_callback(lambda _: updates.put_nowait(None))
     while True:
         partial_result = await updates.get()
@@ -118,21 +118,20 @@ async def _run_tool(
         result = await task
         is_error = False
     except Exception as error:  # noqa: BLE001
-        # Whatever went wrong, the model hears about it and can try something else
-        result = str(error)
+        # Whatever went wrong, the model hears about it and can try something else.
+        # Some errors have no message, so their name has to do.
+        result = str(error) or type(error).__name__
         is_error = True
     yield ToolExecutionEndEvent(
         tool_call_id=call.id, tool_name=call.name, result=result, is_error=is_error
     )
-    message = ToolResultMessage(
-        tool_call_id=call.id, tool_name=call.name, content=result, is_error=is_error
-    )
+    message = ToolResultMessage(tool_call_id=call.id, content=result, is_error=is_error)
     yield MessageStartEvent(message=message)
     yield MessageEndEvent(message=message)
     tool_results.append(message)
 
 
-async def _execute(
+async def _run_tool(
     call: ToolCall, tools: list[AgentTool], on_update: ToolUpdateCallback
 ) -> str:
     """Find the tool, check the arguments, and run it."""

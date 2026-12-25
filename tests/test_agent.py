@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 
+import pytest
 from faux import Faux
 from pydantic import BaseModel
 
@@ -139,7 +140,7 @@ def test_run_with_a_tool_reports_agent_events_in_order(faux: Faux):
         ),
     ]
     tool_result = ToolResultMessage(
-        tool_call_id="call_1", tool_name="echo", content="Hello", is_error=False
+        tool_call_id="call_1", content="Hello", is_error=False
     )
     assert events[9] == MessageStartEvent(message=tool_result)
     first_turn_end = events[11]
@@ -173,9 +174,17 @@ def test_progress_arrives_while_the_tool_is_still_running(faux: Faux):
     assert asyncio.run(collect_with_a_waiting_tool()) == ["Hel", "Hello"]
 
 
-def test_model_hears_about_a_tool_that_fails(faux: Faux):
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (RuntimeError("no voice today"), "no voice today"),
+        # Many errors have no message, but the model must never get an empty reason
+        (TimeoutError(), "TimeoutError"),
+    ],
+)
+def test_model_hears_about_a_tool_that_fails(faux: Faux, error: Exception, reason: str):
     async def broken(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
-        raise RuntimeError("no voice today")
+        raise error
 
     faux.call_tools(("echo", {"text": "Hello"}))
     faux.say("Too bad")
@@ -183,11 +192,11 @@ def test_model_hears_about_a_tool_that_fails(faux: Faux):
     events = run(Agent(faux.stream, "", [echo_tool(broken)]), "Go", faux)
 
     end_event = ToolExecutionEndEvent(
-        tool_call_id="call_1", tool_name="echo", result="no voice today", is_error=True
+        tool_call_id="call_1", tool_name="echo", result=reason, is_error=True
     )
     assert end_event in events
     assert faux.contexts[1].messages[-1] == ToolResultMessage(
-        tool_call_id="call_1", tool_name="echo", content="no voice today", is_error=True
+        tool_call_id="call_1", content=reason, is_error=True
     )
     assert events[-1].type == "agent_end"
 
@@ -224,12 +233,8 @@ def test_tool_calls_run_one_after_another(faux: Faux):
 
     assert steps == ["start first", "end first", "start second", "end second"]
     assert faux.contexts[1].messages[-2:] == [
-        ToolResultMessage(
-            tool_call_id="call_1", tool_name="echo", content="first", is_error=False
-        ),
-        ToolResultMessage(
-            tool_call_id="call_2", tool_name="echo", content="second", is_error=False
-        ),
+        ToolResultMessage(tool_call_id="call_1", content="first", is_error=False),
+        ToolResultMessage(tool_call_id="call_2", content="second", is_error=False),
     ]
 
 

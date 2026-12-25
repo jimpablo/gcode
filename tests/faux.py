@@ -87,23 +87,25 @@ class Faux:
         """Use up one reply. `partial` grows on the way, like with a real model."""
         self.contexts.append(context)
         assert self._replies, "The model was asked once more than expected"
-        line = self._replies.popleft()
-        reply = AssistantMessage(provider=model.provider, api=model.api, model=model.id)
-        if line.thinking:
-            thinking = ThinkingContent(thinking=line.thinking, signature="signed")
-            reply.content.append(thinking)
-            yield ThinkingDeltaEvent(delta=line.thinking, partial=reply)
-        if line.text:
+        reply = self._replies.popleft()
+        message = AssistantMessage(
+            provider=model.provider, api=model.api, model=model.id
+        )
+        if reply.thinking:
+            thinking = ThinkingContent(thinking=reply.thinking, signature="signed")
+            message.content.append(thinking)
+            yield ThinkingDeltaEvent(delta=reply.thinking, partial=message)
+        if reply.text:
             text = TextContent(text="")
-            reply.content.append(text)
-            for piece in line.text:
+            message.content.append(text)
+            for piece in reply.text:
                 text.text += piece
-                yield TextDeltaEvent(delta=piece, partial=reply)
-        reply.content += line.tool_calls
-        if line.error:
-            reply.stop_reason = "error"
-            reply.error_message = line.error
-            yield ErrorEvent(message=reply)
+                yield TextDeltaEvent(delta=piece, partial=message)
+        message.content += reply.tool_calls
+        if reply.error:
+            message.stop_reason = "error"
+            message.error_message = reply.error
+            yield ErrorEvent(message=message)
         else:
-            reply.stop_reason = "toolUse" if line.tool_calls else "stop"
-            yield DoneEvent(message=reply)
+            message.stop_reason = "toolUse" if reply.tool_calls else "stop"
+            yield DoneEvent(message=message)

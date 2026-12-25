@@ -72,8 +72,8 @@ def test_shows_text_while_it_arrives(gcode: Gcode, server: FakeServer):
 def test_text_does_not_end_in_blank_lines(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     read_call = ("read", {"path": "hello.py"})
-    server.say("\n\n", tool_calls=[read_call], stop_reason="tool_use")
-    server.say("Once more.\n\n", tool_calls=[read_call], stop_reason="tool_use")
+    server.say("\n\n", tool_calls=[read_call])
+    server.say("Once more.\n\n", tool_calls=[read_call])
     server.say("One\n", "\nTwo\n")
 
     result = gcode.run("Go")

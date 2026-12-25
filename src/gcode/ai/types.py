@@ -56,6 +56,9 @@ class ToolCall(BaseModel):
     arguments: dict[str, Any]
 
 
+AssistantContent = TextContent | ThinkingContent | ToolCall
+
+
 class UserMessage(BaseModel):
     role: Literal["user"] = "user"
     content: str
@@ -65,7 +68,7 @@ class AssistantMessage(BaseModel):
     """The model's reply, and where it came from."""
 
     role: Literal["assistant"] = "assistant"
-    content: list[TextContent | ThinkingContent | ToolCall] = []
+    content: list[AssistantContent] = []
     provider: str
     api: Api
     model: str
@@ -80,7 +83,6 @@ class ToolResultMessage(BaseModel):
 
     role: Literal["toolResult"] = "toolResult"
     tool_call_id: str
-    tool_name: str
     content: str
     is_error: bool
 

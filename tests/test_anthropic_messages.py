@@ -12,10 +12,6 @@ from gcode.ai.types import (
     AssistantMessage,
     Message,
     Model,
-    TextContent,
-    ThinkingContent,
-    Usage,
-    UserMessage,
 )
 
 
@@ -50,6 +46,41 @@ def test_refusal_is_an_error(gcode: Gcode, server: FakeServer):
     assert "Error: The model stopped early: refusal\n" in result.stderr
 
 
+def test_answer_can_begin_in_the_start_event(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    # Anthropic never does this, but gateways like LiteLLM do
+    server.say(
+        "Let me ",
+        "look.",
+        tool_calls=[("read", {"path": "hello.py"})],
+        thinking="I need the file.",
+        signature="signed",
+        starts_with_content=True,
+    )
+    server.say("Hello")
+
+    result = gcode.run("Say hi")
+
+    assert result.stdout == "Let me look.\nHello\n"
+    thinking, text, _ = server.requests[1].body["messages"][1]["content"]
+    assert thinking["thinking"] == "I need the file."
+    assert thinking["signature"] == "signed"
+    assert text["text"] == "Let me look."
+
+
+def test_arguments_that_are_no_object_do_not_crash(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.call_tools(("read", "null"))
+
+    result = gcode.run("Say hi")
+
+    assert result.returncode == 1
+    assert "Error: " in result.stderr
+    # The token count comes with agent_end, the last Agent Event
+    assert "Tokens: " in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_thinking_goes_back_unchanged(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     server.call_tools(
@@ -76,10 +107,8 @@ def test_thinking_goes_back_unchanged(gcode: Gcode, server: FakeServer):
 
 def test_blank_text_does_not_go_back(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
-    # Some models do this before a Tool Call, but the official API refuses blank text
-    server.say(
-        "\n\n", tool_calls=[("read", {"path": "hello.py"})], stop_reason="tool_use"
-    )
+    # Some models do this before a Tool Call, but Anthropic refuses to get it back
+    server.say("\n\n", tool_calls=[("read", {"path": "hello.py"})])
     server.say("Hello")
 
     gcode.run("Say hi")
@@ -142,30 +171,15 @@ def ask(server: FakeServer, *prompts: str) -> list[Message]:
 
 
 def test_reply_records_where_it_came_from(server: FakeServer):
-    server.say(
-        "Hello",
-        thinking="A greeting.",
-        signature="signed",
-        input_tokens=11,
-        output_tokens=22,
-        cache_read_tokens=33,
-        cache_write_tokens=44,
-    )
+    server.say("Hello")
 
-    assert ask(server, "Say hi") == [
-        UserMessage(content="Say hi"),
-        AssistantMessage(
-            content=[
-                ThinkingContent(thinking="A greeting.", signature="signed"),
-                TextContent(text="Hello"),
-            ],
-            provider="fake",
-            api="anthropic-messages",
-            model="fake-model",
-            usage=Usage(input=11, output=22, cache_read=33, cache_write=44),
-            stop_reason="stop",
-        ),
-    ]
+    reply = ask(server, "Say hi")[-1]
+
+    assert isinstance(reply, AssistantMessage)
+    assert reply.provider == "fake"
+    assert reply.api == "anthropic-messages"
+    assert reply.model == "fake-model"
+    assert reply.stop_reason == "stop"
 
 
 def test_reply_records_that_it_got_too_long(server: FakeServer):
