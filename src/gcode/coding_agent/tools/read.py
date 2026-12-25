@@ -41,7 +41,6 @@ def create_read_tool(cwd: Path) -> ToolDefinition:
         prompt_guidelines=[
             "Look at files with your tools instead of guessing what is in them."
         ],
-        shown_argument="path",
     )
 
 

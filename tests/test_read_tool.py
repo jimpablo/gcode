@@ -16,9 +16,7 @@ def test_reads_a_file_before_it_answers(gcode: Gcode, server: FakeServer):
 
     assert result.returncode == 0
     assert result.stdout == "It prints Hi.\n"
-    assert result.stderr == (
-        "read hello.py ... ok\nTokens: 2 input, 2 output, 0 cache read, 0 cache write\n"
-    )
+    assert result.stderr == ""
     assert server.requests[1].body["messages"] == [
         {"role": "user", "content": "What does hello.py do?"},
         {
@@ -55,7 +53,6 @@ def test_missing_file_does_not_stop_the_run(gcode: Gcode, server: FakeServer):
 
     assert result.returncode == 0
     assert result.stdout == "There is no such file.\n"
-    assert "read missing.py ... failed: " in result.stderr
     (tool_result,) = server.requests[1].body["messages"][-1]["content"]
     assert tool_result["is_error"] is True
     assert "No such file" in tool_result["content"]

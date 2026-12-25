@@ -1,7 +1,6 @@
 """Ask the real gcode command a question. The fake server plays the model."""
 
 import subprocess
-import threading
 
 import pytest
 from conftest import Gcode, provider
@@ -10,23 +9,13 @@ from fake_server import FakeServer
 
 def test_answers_one_question(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "first-model", "second-model")})
-    server.say(
-        "你好",
-        "！",
-        thinking="A greeting.",
-        input_tokens=11,
-        output_tokens=22,
-        cache_read_tokens=33,
-        cache_write_tokens=44,
-    )
+    server.say("你好", "！", thinking="A greeting.")
 
     result = gcode.run("Say hi")
 
     assert result.returncode == 0
     assert result.stdout == "你好！\n"
-    assert result.stderr == (
-        "Tokens: 11 input, 22 output, 33 cache read, 44 cache write\n"
-    )
+    assert result.stderr == ""
     request = server.requests[0]
     assert request.path == "/v1/messages"
     assert request.authorization == "Bearer test-key"
@@ -56,45 +45,22 @@ def test_model_knows_the_tools_and_the_folder(gcode: Gcode, server: FakeServer):
     assert str(gcode.project) in body["system"]
 
 
-def test_shows_text_while_it_arrives(gcode: Gcode, server: FakeServer):
+def test_prints_only_the_last_reply(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
-    first_part_seen = threading.Event()
-    server.say("Hello", first_part_seen, " world")
+    (gcode.project / "hello.py").write_text('print("Hi")\n', encoding="utf-8")
+    server.say("Let me look.", tool_calls=[("read", {"path": "hello.py"})])
+    server.say("Let me guess.", tool_calls=[("guess", {})])
+    server.say("It prints Hi.")
 
-    process = gcode.start("Say hi")
-    assert process.stdout is not None
-    # The server sends the rest only after this line has read the first part
-    first_part = process.stdout.read(len("Hello"))
-    first_part_seen.set()
-    rest, _ = process.communicate(timeout=30)
+    result = gcode.run("What does hello.py do?")
 
-    assert first_part == "Hello"
-    assert rest == " world\n"
-
-
-def test_text_does_not_end_in_blank_lines(gcode: Gcode, server: FakeServer):
-    gcode.write_models({"fake": provider(server, "model")})
-    read_call = ("read", {"path": "hello.py"})
-    server.say("\n\n", tool_calls=[read_call])
-    server.say("Once more.\n\n", tool_calls=[read_call])
-    server.say("One\n", "\nTwo\n")
-
-    result = gcode.run("Go")
-
-    assert result.stdout == "Once more.\nOne\n\nTwo\n"
-
-
-def test_shows_a_tool_that_does_not_exist(gcode: Gcode, server: FakeServer):
-    gcode.write_models({"fake": provider(server, "model")})
-    server.call_tools(("guess", {"path": "hello.py"}))
-    server.say("I can only read.")
-
-    result = gcode.run("Go")
-
+    # No tool, no text on the way, and no failed Tool Call
     assert result.returncode == 0
-    assert result.stdout == "I can only read.\n"
-    assert result.stderr.startswith("guess ")
-    assert "failed: Tool guess not found\n" in result.stderr
+    assert result.stdout == "It prints Hi.\n"
+    assert result.stderr == ""
+    (tool_result,) = server.requests[2].body["messages"][-1]["content"]
+    assert tool_result["is_error"] is True
+    assert tool_result["content"] == "Tool guess not found"
 
 
 def test_model_error_goes_to_stderr(gcode: Gcode, server: FakeServer):
@@ -116,7 +82,7 @@ def test_answer_cut_off_halfway_is_an_error(gcode: Gcode, server: FakeServer):
     result = gcode.run("Say hi")
 
     assert result.returncode == 1
-    assert result.stdout == "Hel\n"
+    assert result.stdout == ""
     assert result.stderr.startswith("Error: ")
 
 
@@ -166,8 +132,6 @@ def assert_stopped_before_asking(
     assert result.returncode == 1
     assert result.stdout == ""
     assert result.stderr.startswith("Error: ")
-    # A token count would mean that a Run started
-    assert "Tokens:" not in result.stderr
     assert server.requests == []
 
 

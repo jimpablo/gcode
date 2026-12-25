@@ -46,7 +46,7 @@ uv run gcode --model anthropic/claude-sonnet-5-6 "Hello"
 
 gcode works in the folder you start it from. The model picks the files to read. It can read any file that you can, and what it reads goes to your provider.
 
-gcode uses the first model in the file unless you pass `--model`. The answer goes to stdout. Tool calls, errors and the token count go to stderr, so `gcode "..." > answer.txt` saves only the answer. The exit code is 0 when the run ends normally and 1 when something goes wrong.
+gcode uses the first model in the file unless you pass `--model`. It prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model reads. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
 ## Develop
 
