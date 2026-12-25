@@ -31,13 +31,20 @@ class ModelsFile(BaseModel):
     providers: dict[str, ProviderEntry]
 
 
+def list_models() -> list[str]:
+    """Name every Model in models.json, the way `select_model` takes it."""
+    config = _read_models_file(_models_path())
+    return [
+        f"{provider_name}/{entry.id}"
+        for provider_name, provider in config.providers.items()
+        for entry in provider.models
+    ]
+
+
 def select_model(name: str | None = None) -> Model:
     """Find a Model by its "provider/model-id" name, or take the first one listed."""
-    path = _gcode_home() / "models.json"
-    try:
-        config = ModelsFile.model_validate_json(path.read_bytes())
-    except (OSError, ValidationError) as error:
-        raise ConfigError(f"Cannot use {path}: {error}") from error
+    path = _models_path()
+    config = _read_models_file(path)
 
     # Split at the first slash only: a model id can have slashes of its own
     wanted = None if name is None else name.split("/", 1)
@@ -55,9 +62,17 @@ def select_model(name: str | None = None) -> Model:
     raise ConfigError(f"{path} does not list {name or 'any models'}")
 
 
-def _gcode_home() -> Path:
-    """The folder for gcode's settings: ~/.gcode, unless GCODE_HOME names another."""
-    return Path(os.environ.get("GCODE_HOME") or Path.home() / ".gcode")
+def _models_path() -> Path:
+    """Where models.json is: in ~/.gcode, unless GCODE_HOME names another folder."""
+    home = Path(os.environ.get("GCODE_HOME") or Path.home() / ".gcode")
+    return home / "models.json"
+
+
+def _read_models_file(path: Path) -> ModelsFile:
+    try:
+        return ModelsFile.model_validate_json(path.read_bytes())
+    except (OSError, ValidationError) as error:
+        raise ConfigError(f"Cannot use {path}: {error}") from error
 
 
 def _resolve_api_key(api_key: str) -> str:

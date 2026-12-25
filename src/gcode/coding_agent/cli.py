@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from gcode.coding_agent.agent_session import AgentSession
-from gcode.coding_agent.model_config import ConfigError, select_model
+from gcode.coding_agent.model_config import ConfigError, list_models, select_model
 from gcode.coding_agent.print_mode import run_print_mode
 
 
@@ -14,6 +14,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         prog="gcode",
         description="A minimal coding agent for your terminal.",
+        epilog='To see which models you can choose, run "gcode models".',
     )
     parser.add_argument("prompt", help="what you want gcode to do")
     parser.add_argument(
@@ -24,6 +25,11 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
+        # Only this one word is a command. "models?" is a prompt like any other.
+        if args.prompt == "models":
+            for name in list_models():
+                print(name)
+            return 0
         model = select_model(args.model)
     except ConfigError as error:
         print(f"Error: {error}", file=sys.stderr)
