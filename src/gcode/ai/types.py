@@ -1,6 +1,7 @@
-"""The words the AI layer uses: models, messages, and the events of one reply."""
+"""The words the AI layer uses: models, messages, tools, and the events of one reply."""
 
-from typing import Literal
+from collections.abc import Sequence
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -42,6 +43,20 @@ class ThinkingContent(BaseModel):
     thinking: str
     # Proves to the Provider that nobody changed the thinking
     signature: str
+    # The Provider encrypted this part: `thinking` is empty, `signature` has the data
+    redacted: bool = False
+
+
+class ToolCall(BaseModel):
+    """The model asks for a tool. It cannot run the tool itself."""
+
+    type: Literal["toolCall"] = "toolCall"
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+AssistantContent = TextContent | ThinkingContent | ToolCall
 
 
 class UserMessage(BaseModel):
@@ -53,7 +68,7 @@ class AssistantMessage(BaseModel):
     """The model's reply, and where it came from."""
 
     role: Literal["assistant"] = "assistant"
-    content: list[TextContent | ThinkingContent] = []
+    content: list[AssistantContent] = []
     provider: str
     api: Api
     model: str
@@ -63,13 +78,34 @@ class AssistantMessage(BaseModel):
     error_message: str | None = None
 
 
-Message = UserMessage | AssistantMessage
+class ToolResultMessage(BaseModel):
+    """What came out of a Tool Call, good or bad."""
+
+    role: Literal["toolResult"] = "toolResult"
+    tool_call_id: str
+    content: str
+    is_error: bool
+
+
+Message = UserMessage | AssistantMessage | ToolResultMessage
+
+
+class Tool(BaseModel):
+    """What the model has to know about a tool to ask for it."""
+
+    name: str
+    description: str
+    # A Pydantic model that describes the arguments
+    parameters: type[BaseModel]
 
 
 class Context(BaseModel):
     """What the model gets to see."""
 
+    system_prompt: str
     messages: list[Message]
+    # Not a list, so that the type checker also accepts a list of some kind of Tool
+    tools: Sequence[Tool]
 
 
 class TextDeltaEvent(BaseModel):

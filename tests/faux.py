@@ -1,0 +1,111 @@
+"""A model that only exists in tests. Its stream() stands in for the AI layer's.
+
+A test lines up replies first, and each question uses one of them. The replies must
+be used up exactly: one question too many, or one reply left over, fails the test.
+"""
+
+from collections import deque
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Self
+
+from gcode.ai.types import (
+    AssistantMessage,
+    AssistantMessageEvent,
+    Context,
+    DoneEvent,
+    ErrorEvent,
+    Model,
+    TextContent,
+    TextDeltaEvent,
+    ThinkingContent,
+    ThinkingDeltaEvent,
+    ToolCall,
+)
+
+
+@dataclass
+class Reply:
+    """One lined-up reply."""
+
+    thinking: str = ""
+    text: tuple[str, ...] = ()
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    error: str = ""
+
+
+class Faux:
+    def __init__(self) -> None:
+        # What the model got to see, one Context for each question
+        self.contexts: list[Context] = []
+        self.model = Model(
+            provider="faux",
+            id="faux-model",
+            api="anthropic-messages",
+            base_url="",
+            api_key="",
+            max_tokens=100,
+        )
+        self._replies: deque[Reply] = deque()
+        self._tool_calls = 0
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        assert not self._replies, f"{len(self._replies)} reply(s) were never used"
+
+    def say(self, *text: str, thinking: str = "") -> None:
+        """Line up an answer. Each string arrives on its own."""
+        self._replies.append(Reply(thinking=thinking, text=text))
+
+    def call_tools(self, *calls: tuple[str, dict[str, Any]]) -> None:
+        """Line up a reply that asks for tools. Each call is a name and its arguments.
+
+        The first call gets the id "call_1", the next one "call_2", and so on.
+        """
+        self._replies.append(Reply(tool_calls=self._make_tool_calls(calls)))
+
+    def fail(self, message: str, *calls: tuple[str, dict[str, Any]]) -> None:
+        """Line up a reply that goes wrong, maybe after it asked for tools."""
+        tool_calls = self._make_tool_calls(calls)
+        self._replies.append(Reply(tool_calls=tool_calls, error=message))
+
+    def _make_tool_calls(
+        self, calls: tuple[tuple[str, dict[str, Any]], ...]
+    ) -> list[ToolCall]:
+        result = []
+        for name, arguments in calls:
+            self._tool_calls += 1
+            call_id = f"call_{self._tool_calls}"
+            result.append(ToolCall(id=call_id, name=name, arguments=arguments))
+        return result
+
+    async def stream(
+        self, model: Model, context: Context
+    ) -> AsyncIterator[AssistantMessageEvent]:
+        """Use up one reply. `partial` grows on the way, like with a real model."""
+        self.contexts.append(context)
+        assert self._replies, "The model was asked once more than expected"
+        reply = self._replies.popleft()
+        message = AssistantMessage(
+            provider=model.provider, api=model.api, model=model.id
+        )
+        if reply.thinking:
+            thinking = ThinkingContent(thinking=reply.thinking, signature="signed")
+            message.content.append(thinking)
+            yield ThinkingDeltaEvent(delta=reply.thinking, partial=message)
+        if reply.text:
+            text = TextContent(text="")
+            message.content.append(text)
+            for piece in reply.text:
+                text.text += piece
+                yield TextDeltaEvent(delta=piece, partial=message)
+        message.content += reply.tool_calls
+        if reply.error:
+            message.stop_reason = "error"
+            message.error_message = reply.error
+            yield ErrorEvent(message=message)
+        else:
+            message.stop_reason = "toolUse" if reply.tool_calls else "stop"
+            yield DoneEvent(message=message)

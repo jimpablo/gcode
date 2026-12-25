@@ -1,17 +1,24 @@
 """Talks to a model in the Anthropic Messages format."""
 
+import json
 from collections.abc import AsyncIterator
 
 from anthropic import AsyncAnthropic
 from anthropic.types import (
     MessageDeltaUsage,
     MessageParam,
+    RawContentBlockStartEvent,
+    RedactedThinkingBlockParam,
     TextBlockParam,
     ThinkingBlockParam,
+    ToolParam,
+    ToolResultBlockParam,
+    ToolUseBlockParam,
 )
 from anthropic.types import Usage as ApiUsage
 
 from gcode.ai.types import (
+    AssistantContent,
     AssistantMessage,
     AssistantMessageEvent,
     Context,
@@ -24,6 +31,8 @@ from gcode.ai.types import (
     TextDeltaEvent,
     ThinkingContent,
     ThinkingDeltaEvent,
+    Tool,
+    ToolCall,
     Usage,
 )
 
@@ -57,11 +66,18 @@ async def _read_reply(
     model: Model, context: Context, reply: AssistantMessage
 ) -> AsyncIterator[AssistantMessageEvent]:
     """Send the request, and fill in `reply` while the answer arrives."""
+    # Some Providers start a part before the last one is complete, so each event is
+    # matched to its part by number
+    parts: dict[int, AssistantContent] = {}
+    # The arguments of a Tool Call arrive as pieces of one JSON text
+    arguments: dict[int, str] = {}
     async with AsyncAnthropic(api_key=model.api_key, base_url=model.base_url) as client:
         events = await client.messages.create(
             model=model.id,
             max_tokens=model.max_tokens,
+            system=context.system_prompt,
             messages=_to_api_messages(context.messages),
+            tools=[_to_api_tool(tool) for tool in context.tools],
             stream=True,
         )
         async for event in events:
@@ -69,21 +85,41 @@ async def _read_reply(
                 case "message_start":
                     _record_usage(event.message.usage, reply.usage)
                 case "content_block_start":
-                    if event.content_block.type == "text":
-                        reply.content.append(TextContent(text=""))
-                    elif event.content_block.type == "thinking":
-                        reply.content.append(ThinkingContent(thinking="", signature=""))
+                    part = _start_part(event)
+                    if part is None:
+                        continue
+                    parts[event.index] = part
+                    reply.content.append(part)
+                    # Most Providers start with nothing, but some gateways already
+                    # send the first piece here
+                    if part.type == "text" and part.text:
+                        yield TextDeltaEvent(delta=part.text, partial=reply)
+                    elif part.type == "thinking" and part.thinking:
+                        yield ThinkingDeltaEvent(delta=part.thinking, partial=reply)
                 case "content_block_delta":
+                    part = parts.get(event.index)
                     delta = event.delta
-                    block = reply.content[-1]
-                    if delta.type == "text_delta" and block.type == "text":
-                        block.text += delta.text
+                    if part is None:
+                        continue
+                    if delta.type == "text_delta" and part.type == "text":
+                        part.text += delta.text
                         yield TextDeltaEvent(delta=delta.text, partial=reply)
-                    elif delta.type == "thinking_delta" and block.type == "thinking":
-                        block.thinking += delta.thinking
+                    elif delta.type == "thinking_delta" and part.type == "thinking":
+                        part.thinking += delta.thinking
                         yield ThinkingDeltaEvent(delta=delta.thinking, partial=reply)
-                    elif delta.type == "signature_delta" and block.type == "thinking":
-                        block.signature += delta.signature
+                    elif delta.type == "signature_delta" and part.type == "thinking":
+                        part.signature += delta.signature
+                    elif delta.type == "input_json_delta":
+                        so_far = arguments.get(event.index, "")
+                        arguments[event.index] = so_far + delta.partial_json
+                case "content_block_stop":
+                    part = parts.get(event.index)
+                    json_text = arguments.get(event.index)
+                    if part and part.type == "toolCall" and json_text:
+                        value = json.loads(json_text)
+                        if not isinstance(value, dict):
+                            raise TypeError(f"Bad arguments for {part.name}: {value}")
+                        part.arguments = value
                 case "message_delta":
                     _record_usage(event.usage, reply.usage)
                     reason = event.delta.stop_reason
@@ -91,6 +127,26 @@ async def _read_reply(
                         reply.stop_reason = STOP_REASONS[reason]
                     elif reason:
                         raise RuntimeError(f"The model stopped early: {reason}")
+
+
+def _start_part(event: RawContentBlockStartEvent) -> AssistantContent | None:
+    """Make a new part of the reply. The next events fill it in."""
+    block = event.content_block
+    match block.type:
+        case "text":
+            return TextContent(text=block.text or "")
+        case "thinking":
+            # The signature is None when a Provider does not sign the thinking
+            return ThinkingContent(
+                thinking=block.thinking or "", signature=block.signature or ""
+            )
+        case "redacted_thinking":
+            return ThinkingContent(thinking="", signature=block.data, redacted=True)
+        case "tool_use":
+            return ToolCall(id=block.id, name=block.name, arguments=block.input or {})
+        case _:
+            # gcode does not ask for any other kind
+            return None
 
 
 def _record_usage(reported: ApiUsage | MessageDeltaUsage | None, usage: Usage) -> None:
@@ -111,26 +167,69 @@ def _record_usage(reported: ApiUsage | MessageDeltaUsage | None, usage: Usage) -
         usage.cache_write = reported.cache_creation_input_tokens
 
 
+def _to_api_tool(tool: Tool) -> ToolParam:
+    return {
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": tool.parameters.model_json_schema(),
+    }
+
+
 def _to_api_messages(messages: list[Message]) -> list[MessageParam]:
     result: list[MessageParam] = []
+    tool_results: list[ToolResultBlockParam] = []
     for message in messages:
+        if message.role == "toolResult":
+            # All Tool Results of one reply go into the same message. The first one
+            # adds the message, and the others only join its list.
+            if not tool_results:
+                result.append({"role": "user", "content": tool_results})
+            tool_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": message.tool_call_id,
+                    "content": message.content,
+                    "is_error": message.is_error,
+                }
+            )
+            continue
+        tool_results = []
         if message.role == "user":
             result.append({"role": "user", "content": message.content})
-        # A failed reply is not finished, or even empty, so the model never sees it
+        # A failed reply is not finished, so the model never sees it
         elif message.stop_reason != "error":
-            content = [_to_api_content(part) for part in message.content]
-            result.append({"role": "assistant", "content": content})
+            content = []
+            for part in message.content:
+                # Some models send blank text, but Anthropic refuses to get it back
+                if part.type == "text" and not part.text.strip():
+                    continue
+                content.append(_to_api_content(part))
+            if content:
+                result.append({"role": "assistant", "content": content})
     return result
 
 
 def _to_api_content(
-    part: TextContent | ThinkingContent,
-) -> TextBlockParam | ThinkingBlockParam:
-    if part.type == "text":
-        return {"type": "text", "text": part.text}
-    # Some Providers refuse the request unless thinking comes back unchanged
-    return {
-        "type": "thinking",
-        "thinking": part.thinking,
-        "signature": part.signature,
-    }
+    part: AssistantContent,
+) -> (
+    TextBlockParam | ThinkingBlockParam | RedactedThinkingBlockParam | ToolUseBlockParam
+):
+    match part.type:
+        case "text":
+            return {"type": "text", "text": part.text}
+        case "thinking":
+            # Some Providers refuse the request unless thinking comes back unchanged
+            if part.redacted:
+                return {"type": "redacted_thinking", "data": part.signature}
+            return {
+                "type": "thinking",
+                "thinking": part.thinking,
+                "signature": part.signature,
+            }
+        case "toolCall":
+            return {
+                "type": "tool_use",
+                "id": part.id,
+                "name": part.name,
+                "input": part.arguments,
+            }

@@ -1,7 +1,7 @@
-"""The Agent Events: what the Agent layer reports while a Run is going on."""
+"""The words the Agent layer uses: tools it can run, and the Agent Events it reports."""
 
-from collections.abc import AsyncIterator, Callable
-from typing import Literal
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -11,10 +11,25 @@ from gcode.ai.types import (
     Context,
     Message,
     Model,
+    Tool,
+    ToolResultMessage,
 )
 
 # The shape of the AI layer's stream(). Tests can pass in something else.
 StreamFn = Callable[[Model, Context], AsyncIterator[AssistantMessageEvent]]
+
+# A tool can call this while it runs, to show the result so far
+ToolUpdateCallback = Callable[[str], None]
+
+
+class AgentTool(Tool):
+    """A tool that the Agent layer can run.
+
+    `execute` returns the text for the model. When the tool fails, it raises an error,
+    and the model gets the error's message.
+    """
+
+    execute: Callable[[Any, ToolUpdateCallback], Awaitable[str]]
 
 
 class AgentStartEvent(BaseModel):
@@ -35,6 +50,7 @@ class TurnStartEvent(BaseModel):
 class TurnEndEvent(BaseModel):
     type: Literal["turn_end"] = "turn_end"
     message: AssistantMessage
+    tool_results: list[ToolResultMessage]
 
 
 class MessageStartEvent(BaseModel):
@@ -55,6 +71,31 @@ class MessageEndEvent(BaseModel):
     message: Message
 
 
+class ToolExecutionStartEvent(BaseModel):
+    type: Literal["tool_execution_start"] = "tool_execution_start"
+    tool_call_id: str
+    tool_name: str
+    args: dict[str, Any]
+
+
+class ToolExecutionUpdateEvent(BaseModel):
+    """The tool is still running. `partial_result` is the result so far."""
+
+    type: Literal["tool_execution_update"] = "tool_execution_update"
+    tool_call_id: str
+    tool_name: str
+    args: dict[str, Any]
+    partial_result: str
+
+
+class ToolExecutionEndEvent(BaseModel):
+    type: Literal["tool_execution_end"] = "tool_execution_end"
+    tool_call_id: str
+    tool_name: str
+    result: str
+    is_error: bool
+
+
 AgentEvent = (
     AgentStartEvent
     | AgentEndEvent
@@ -63,4 +104,7 @@ AgentEvent = (
     | MessageStartEvent
     | MessageUpdateEvent
     | MessageEndEvent
+    | ToolExecutionStartEvent
+    | ToolExecutionUpdateEvent
+    | ToolExecutionEndEvent
 )

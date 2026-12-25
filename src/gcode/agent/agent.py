@@ -3,19 +3,30 @@
 from collections.abc import AsyncIterator
 
 from gcode.agent.agent_loop import agent_loop
-from gcode.agent.types import AgentEvent, StreamFn
+from gcode.agent.types import AgentEvent, AgentTool, StreamFn
 from gcode.ai.types import Message, Model, UserMessage
 
 
 class Agent:
-    def __init__(self, stream: StreamFn) -> None:
+    def __init__(
+        self, stream: StreamFn, system_prompt: str, tools: list[AgentTool]
+    ) -> None:
         self.messages: list[Message] = []
         self._stream = stream
+        self._system_prompt = system_prompt
+        self._tools = tools
 
     async def prompt(self, text: str, model: Model) -> AsyncIterator[AgentEvent]:
         """Start a Run, and report everything that happens in it."""
         prompt = UserMessage(content=text)
-        async for event in agent_loop(prompt, self.messages, model, self._stream):
+        async for event in agent_loop(
+            prompt,
+            self.messages,
+            model,
+            self._stream,
+            self._system_prompt,
+            self._tools,
+        ):
             if event.type == "agent_end":
                 self.messages.extend(event.messages)
             yield event

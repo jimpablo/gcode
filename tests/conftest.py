@@ -1,4 +1,4 @@
-"""Shared test tools: the fake server and a runner for the real gcode command."""
+"""Shared test tools: the two fake models, and a runner for the real gcode command."""
 
 import json
 import subprocess
@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from fake_server import FakeServer
+from faux import Faux
 
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
@@ -68,3 +69,9 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeServer]:
 @pytest.fixture
 def gcode(tmp_path: Path) -> Gcode:
     return Gcode(tmp_path)
+
+
+@pytest.fixture
+def faux() -> Iterator[Faux]:
+    with Faux() as faux_model:
+        yield faux_model

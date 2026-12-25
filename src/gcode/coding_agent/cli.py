@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import sys
+from pathlib import Path
 
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.model_config import ConfigError, select_model
@@ -27,4 +28,5 @@ def main() -> int:
     except ConfigError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
-    return asyncio.run(run_print_mode(AgentSession(model), args.prompt))
+    session = AgentSession(model, Path.cwd())
+    return asyncio.run(run_print_mode(session, args.prompt))

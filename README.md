@@ -1,6 +1,6 @@
 # gcode
 
-A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). So far it can answer one question. It cannot use tools yet; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
+A coding agent written in Python. Its layers and names follow [pi](https://github.com/earendil-works/pi). So far it can answer one question, and read files to do so. It cannot change files or run commands yet; see the [issues](https://github.com/jimpablo/gcode/issues) for progress.
 
 ## Install
 
@@ -40,11 +40,13 @@ List your providers and models in `~/.gcode/models.json`:
 Then ask something:
 
 ```sh
-uv run gcode "Explain what a coding agent is in one sentence"
+uv run gcode "What does README.md say about layers?"
 uv run gcode --model anthropic/claude-sonnet-5-6 "Hello"
 ```
 
-gcode uses the first model in the file unless you pass `--model`. The answer goes to stdout. Errors and the token count go to stderr, so `gcode "..." > answer.txt` saves only the answer. The exit code is 0 when the run ends normally and 1 when something goes wrong.
+gcode works in the folder you start it from. The model picks the files to read. It can read any file that you can, and what it reads goes to your provider.
+
+gcode uses the first model in the file unless you pass `--model`. The answer goes to stdout. Tool calls, errors and the token count go to stderr, so `gcode "..." > answer.txt` saves only the answer. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
 ## Develop
 
