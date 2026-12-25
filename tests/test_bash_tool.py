@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Gcode, use_tool
+from conftest import Gcode, provider, use_tool
 from fake_server import FakeServer
 from faux import Faux
 
@@ -54,6 +54,14 @@ def test_says_when_a_command_prints_nothing(gcode: Gcode, server: FakeServer):
 SLOW_COMMAND = "echo started; sleep 60 & echo $$ $! > pids; wait"
 
 
+def wait_for_text(path: Path) -> None:
+    """Wait until something is written in the file."""
+    deadline = time.monotonic() + 20
+    while not path.exists() or not path.read_text(encoding="utf-8"):
+        assert time.monotonic() < deadline, f"Nothing was written in {path}"
+        time.sleep(0.01)
+
+
 def assert_all_stopped(pids_file: Path) -> None:
     """Check that the processes of SLOW_COMMAND are gone, or go away very soon."""
     pids = [int(pid) for pid in pids_file.read_text(encoding="utf-8").split()]
@@ -79,6 +87,56 @@ def test_timeout_stops_everything_the_command_started(gcode: Gcode, server: Fake
     assert tool_result["is_error"] is True
     assert tool_result["content"] == "started\n\nCommand timed out after 2 seconds"
     assert_all_stopped(gcode.project / "pids")
+
+
+@pytest.mark.parametrize(
+    ("number", "exit_code", "message"),
+    [
+        (signal.SIGINT, 130, "Stopped.\n"),
+        (signal.SIGTERM, 143, "Stopped.\n"),
+        # The terminal window is gone, so an attempt to print would only fail
+        (signal.SIGHUP, 129, ""),
+    ],
+)
+def test_signal_stops_everything_the_command_started(
+    gcode: Gcode,
+    server: FakeServer,
+    number: signal.Signals,
+    exit_code: int,
+    message: str,
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.call_tools(("bash", {"command": SLOW_COMMAND}))
+    pids_file = gcode.project / "pids"
+
+    process = gcode.start("Go")
+    wait_for_text(pids_file)
+    process.send_signal(number)
+    stdout, stderr = process.communicate(timeout=20)
+
+    assert process.returncode == exit_code
+    assert stdout == ""
+    assert stderr == message
+    assert_all_stopped(pids_file)
+
+
+def test_closed_window_does_not_stop_gcode_after_nohup(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    # gcode is the parent of the command, so this is the signal of a closed window
+    command = "kill -HUP $PPID; sleep 0.1; echo still here"
+    server.call_tools(("bash", {"command": command}))
+    server.say("Done")
+
+    # This is all that nohup does: the programs it starts ignore the signal
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    process = gcode.start("Go")
+    signal.signal(signal.SIGHUP, before)
+    stdout, _ = process.communicate(timeout=20)
+
+    assert process.returncode == 0
+    assert stdout == "Done\n"
 
 
 @pytest.mark.parametrize("timeout", [0, -1])

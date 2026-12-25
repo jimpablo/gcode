@@ -54,7 +54,8 @@ async def stream_anthropic_messages(
         if reply.stop_reason is None:
             raise ConnectionError("The connection closed before the reply was complete")
     except Exception as error:  # noqa: BLE001
-        # Whatever went wrong, the caller gets an event and never an exception
+        # Whatever went wrong, the caller gets an event and never an exception. Being
+        # cancelled is not an error: that goes through, and closes the connection.
         reply.stop_reason = "error"
         reply.error_message = str(error)
         yield ErrorEvent(message=reply)
@@ -209,7 +210,7 @@ def _to_api_messages(messages: list[Message]) -> list[MessageParam]:
         if message.role == "user":
             result.append({"role": "user", "content": message.content})
         # A failed reply is not finished, so the model never sees it
-        elif message.stop_reason != "error":
+        elif not message.failed:
             content = []
             for part in message.content:
                 # Some models send blank text, but Anthropic refuses to get it back

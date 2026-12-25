@@ -80,6 +80,11 @@ class AssistantMessage(BaseModel):
     stop_reason: StopReason | None = None
     error_message: str | None = None
 
+    @property
+    def failed(self) -> bool:
+        """The reply broke off, maybe in the middle of a sentence or a Tool Call."""
+        return self.stop_reason in ("error", "aborted")
+
 
 class ToolResultMessage(BaseModel):
     """What came out of a Tool Call, good or bad."""

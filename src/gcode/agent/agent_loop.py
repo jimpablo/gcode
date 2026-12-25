@@ -1,5 +1,6 @@
 """The loop that carries out one Run. It keeps nothing between Runs."""
 
+import asyncio
 from collections.abc import Sequence
 
 from gcode.agent.types import (
@@ -45,6 +46,10 @@ async def agent_loop(
     Every Turn asks the model once and runs the tools it wants. The Run is over
     when the model wants no more tools. `before_tool_call` can block a tool, and
     `emit` gets every Agent Event.
+
+    To abort the Run, cancel the task of this loop. The loop then stops what it is
+    doing and still ends the Run in order: every Tool Call gets a Tool Result, the last
+    reply is marked as aborted, and the last event is `agent_end`.
     """
     new_messages: list[Message] = [prompt]
     emit(AgentStartEvent())
@@ -77,17 +82,22 @@ async def _ask_model(
     model: Model, context: Context, stream: StreamFn, emit: AgentEventSink
 ) -> AssistantMessage:
     """Get one reply from the model, and report it while it arrives."""
+    # Stays empty when the Run is aborted before anything arrives
+    reply = AssistantMessage(provider=model.provider, api=model.api, model=model.id)
     started = False
-    async for event in stream(model, context):
-        if event.type == "done" or event.type == "error":
-            reply = event.message
-        else:
-            if not started:
-                emit(MessageStartEvent(message=event.partial))
-                started = True
-            emit(
-                MessageUpdateEvent(message=event.partial, assistant_message_event=event)
-            )
+    try:
+        _raise_if_aborted()
+        async for event in stream(model, context):
+            if event.type == "done" or event.type == "error":
+                reply = event.message
+            else:
+                reply = event.partial
+                if not started:
+                    emit(MessageStartEvent(message=reply))
+                    started = True
+                emit(MessageUpdateEvent(message=reply, assistant_message_event=event))
+    except asyncio.CancelledError:
+        reply.stop_reason = "aborted"
     if not started:
         emit(MessageStartEvent(message=reply))
     emit(MessageEndEvent(message=reply))
@@ -96,7 +106,7 @@ async def _ask_model(
 
 def _get_tool_calls(reply: AssistantMessage) -> list[ToolCall]:
     # A failed reply may stop in the middle of a Tool Call, so none of them count
-    if reply.stop_reason == "error":
+    if reply.failed:
         return []
     return [part for part in reply.content if part.type == "toolCall"]
 
@@ -128,6 +138,10 @@ async def _handle_tool_call(
     try:
         result = await _run_tool(call, reply, tools, before_tool_call, on_update)
         is_error = False
+    except asyncio.CancelledError:
+        # The tool has cleaned up by now, or it has not even started
+        result = "Operation aborted"
+        is_error = True
     except Exception as error:  # noqa: BLE001
         # Whatever went wrong, the model hears about it and can try something else.
         # Some errors have no message, so their name has to do.
@@ -152,6 +166,7 @@ async def _run_tool(
     on_update: ToolUpdateCallback,
 ) -> str:
     """Run the tool, unless something is wrong with the call or it is blocked."""
+    _raise_if_aborted()
     if reply.stop_reason == "length":
         # Even arguments that look fine may miss their end
         raise ValueError(
@@ -168,6 +183,17 @@ async def _run_tool(
         if reason is not None:
             raise PermissionError(f"Tool {call.name} was blocked: {reason}")
     return await tool.execute(arguments, on_update)
+
+
+def _raise_if_aborted() -> None:
+    """Call this before starting something new.
+
+    An abort cancels the loop's task. That raises CancelledError only once, in what the
+    loop is doing at that moment. This raises it again for all that would come next.
+    """
+    task = asyncio.current_task()
+    if task and task.cancelling():
+        raise asyncio.CancelledError
 
 
 def _find_tool(name: str, tools: Sequence[AgentTool]) -> AgentTool:

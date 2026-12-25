@@ -1,6 +1,12 @@
 """Ask the real gcode command a question. The fake server plays the model."""
 
+import contextlib
+import os
+import signal
 import subprocess
+import threading
+import time
+from pathlib import Path
 
 import pytest
 from conftest import Gcode, provider
@@ -98,6 +104,57 @@ def test_answer_that_got_too_long_is_an_error(gcode: Gcode, server: FakeServer):
     assert result.stdout == "Once upon a\n"
     assert result.stderr.startswith("Error: ")
     assert "maxTokens" in result.stderr
+
+
+def test_ctrl_c_stops_the_model_halfway(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    never_sent = threading.Event()
+    server.say("Hel", never_sent, "lo")
+
+    process = gcode.start("Say hi")
+    assert server.is_waiting.wait(timeout=20)
+    process.send_signal(signal.SIGINT)
+    stdout, stderr = process.communicate(timeout=20)
+    never_sent.set()
+
+    assert process.returncode == 130
+    assert stdout == ""
+    assert stderr == "Stopped.\n"
+
+
+def open_for_writing(pipe: Path) -> int:
+    """Open the named pipe as soon as somebody wants to read it."""
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            return os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)
+        except OSError:
+            assert time.monotonic() < deadline, "Nobody wants to read the pipe"
+            time.sleep(0.01)
+
+
+def test_ctrl_c_again_ends_gcode_even_when_it_is_stuck(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    # gcode waits for text from this pipe, and cannot do anything else meanwhile
+    pipe = gcode.project / "pipe"
+    os.mkfifo(pipe)
+    server.call_tools(("read", {"path": "pipe"}))
+
+    process = gcode.start("Go")
+    writing_end = open_for_writing(pipe)
+    try:
+        # Two presses are enough, unless one comes just when gcode gets stuck. That one
+        # may not count, so press a few more times.
+        for _ in range(5):
+            process.send_signal(signal.SIGINT)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=0.5)
+        assert process.returncode == 130
+    finally:
+        # If gcode is still there, this lets it go on
+        os.close(writing_end)
 
 
 def test_model_option_splits_at_the_first_slash(gcode: Gcode, server: FakeServer):

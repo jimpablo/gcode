@@ -5,6 +5,7 @@ request uses one of them. The replies must be used up exactly: one request too
 many, or one reply left over, fails the test.
 """
 
+import contextlib
 import json
 import threading
 from collections import deque
@@ -29,7 +30,8 @@ class Reply:
 
     status: int
     content_type: str
-    # An Event makes the server wait there until the test sets it
+    # An Event makes the server wait there until the test sets it. While it waits,
+    # `FakeServer.is_waiting` is set.
     pieces: list[bytes | threading.Event]
 
 
@@ -44,6 +46,7 @@ class Block:
 class FakeServer:
     def __init__(self) -> None:
         self.requests: list[Request] = []
+        self.is_waiting = threading.Event()
         self._replies: deque[Reply] = deque()
         self._extra_requests = 0
         self._tool_calls = 0
@@ -178,11 +181,15 @@ class FakeServer:
                 self.send_response(reply.status)
                 self.send_header("Content-Type", reply.content_type)
                 self.end_headers()
-                for piece in reply.pieces:
-                    if isinstance(piece, threading.Event):
-                        piece.wait(timeout=10)
-                    else:
-                        self.wfile.write(piece)
+                # gcode hangs up halfway when it is stopped
+                with contextlib.suppress(ConnectionError):
+                    for piece in reply.pieces:
+                        if isinstance(piece, threading.Event):
+                            server.is_waiting.set()
+                            piece.wait(timeout=10)
+                            server.is_waiting.clear()
+                        else:
+                            self.wfile.write(piece)
 
             def log_message(self, format: str, *args: Any) -> None:
                 """Keep the test output clean."""

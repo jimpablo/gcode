@@ -31,7 +31,8 @@ class AgentTool(Tool):
     """A tool that the Agent layer can run.
 
     `execute` returns the text for the model. When the tool fails, it raises an error,
-    and the model gets the error's message.
+    and the model gets the error's message. An abort cancels `execute`: it then has to
+    stop all that it has started before it lets the CancelledError through.
     """
 
     execute: Callable[[Any, ToolUpdateCallback], Awaitable[str]]

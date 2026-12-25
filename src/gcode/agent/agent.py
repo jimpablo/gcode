@@ -22,6 +22,7 @@ class Agent:
         self._system_prompt = system_prompt
         self._tools = tools
         self._before_tool_call = before_tool_call
+        self._run: asyncio.Task[None] | None = None
 
     async def prompt(self, text: str, model: Model) -> AsyncIterator[AgentEvent]:
         """Start a Run, and report everything that happens in it."""
@@ -44,10 +45,26 @@ class Agent:
                 self._tools,
                 self._before_tool_call,
                 emit,
-            )
+            ),
+            # Begin right now. A task that is cancelled before it has begun does
+            # nothing at all, so the Run would not even report its end.
+            eager_start=True,
         )
         run.add_done_callback(lambda _: events.put_nowait(None))
-        while (event := await events.get()) is not None:
-            yield event
-        # Raises the loop's error, if there was one
-        await run
+        self._run = run
+        try:
+            while (event := await events.get()) is not None:
+                yield event
+            # Raises the loop's error, if there was one
+            await run
+        finally:
+            # The reader can also leave early. Never let a Run go on alone.
+            run.cancel()
+            await asyncio.wait([run])
+
+    def abort(self) -> None:
+        """Stop the current Run, if there is one. It still ends with `agent_end`."""
+        if self._run:
+            self._run.cancel()
+            # Forget the Run. A second cancel would interrupt its cleanup.
+            self._run = None

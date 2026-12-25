@@ -5,6 +5,7 @@ import contextlib
 import os
 import signal
 import subprocess
+import time
 from pathlib import Path
 from typing import IO
 
@@ -85,7 +86,7 @@ async def _run_command(
             await asyncio.to_thread(process.wait)
         return await _wait_for_end(process, copying)
     except TimeoutError, asyncio.CancelledError:
-        await _stop_group(process.pid)
+        _stop_group(process.pid)
         await _wait_for_end(process, copying)
         raise
     finally:
@@ -116,12 +117,17 @@ async def _wait_for_end(
     return exit_code
 
 
-async def _stop_group(group_id: int) -> None:
-    """Stop all processes of the group."""
+def _stop_group(group_id: int) -> None:
+    """Stop all processes of the group.
+
+    This is not async on purpose. An abort may come while a command is being stopped
+    because of its timeout, and that must not interrupt it.
+    """
     # One signal can miss a process that is just being started. So send it again until
     # nobody is left to get it, for a second at most. Then the system answers with one
     # of these errors: macOS uses PermissionError as long as an ended process is listed.
+    deadline = time.monotonic() + 1
     with contextlib.suppress(ProcessLookupError, PermissionError):
-        for _ in range(100):
+        while time.monotonic() < deadline:
             os.killpg(group_id, signal.SIGKILL)
-            await asyncio.sleep(0.01)
+            time.sleep(0.001)

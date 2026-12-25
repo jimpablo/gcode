@@ -4,6 +4,7 @@ A test lines up replies first, and each question uses one of them. The replies m
 be used up exactly: one question too many, or one reply left over, fails the test.
 """
 
+import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ class Reply:
     tool_calls: list[ToolCall] = field(default_factory=list)
     error: str = ""
     too_long: bool = False
+    stuck: bool = False
 
 
 class Faux:
@@ -77,6 +79,11 @@ class Faux:
         tool_calls = self._make_tool_calls(calls)
         self._replies.append(Reply(tool_calls=tool_calls, error=message))
 
+    def get_stuck(self, text: str, *calls: tuple[str, dict[str, Any]]) -> None:
+        """Line up a reply that stops halfway and never ends. Only an abort helps."""
+        tool_calls = self._make_tool_calls(calls)
+        self._replies.append(Reply(text=(text,), tool_calls=tool_calls, stuck=True))
+
     def _make_tool_calls(
         self, calls: Sequence[tuple[str, dict[str, Any] | str]]
     ) -> list[ToolCall]:
@@ -115,6 +122,8 @@ class Faux:
                 text.text += piece
                 yield TextDeltaEvent(delta=piece, partial=message)
         message.content += reply.tool_calls
+        if reply.stuck:
+            await asyncio.Event().wait()
         if reply.error:
             message.stop_reason = "error"
             message.error_message = reply.error

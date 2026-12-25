@@ -284,6 +284,29 @@ def test_next_run_leaves_a_failed_reply_out(server: FakeServer):
     ]
 
 
+def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
+    never_sent = threading.Event()
+    server.say("Hel", never_sent, "lo")
+    server.say("Hello")
+    agent = Agent(stream, "", [])
+
+    async def run_twice() -> None:
+        async with asyncio.timeout(5):
+            async for event in agent.prompt("Say hi", fake_model(server)):
+                if event.type == "message_update":
+                    agent.abort()
+        async for _ in agent.prompt("Try again", fake_model(server)):
+            pass
+
+    asyncio.run(run_twice())
+    never_sent.set()
+
+    assert server.requests[1].body["messages"] == [
+        {"role": "user", "content": "Say hi"},
+        {"role": "user", "content": "Try again"},
+    ]
+
+
 def test_next_run_leaves_a_blank_reply_out(server: FakeServer):
     server.say("\n\n")
     server.say("Hello")
