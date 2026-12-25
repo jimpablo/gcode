@@ -113,3 +113,6 @@ AgentEvent = (
     | ToolExecutionUpdateEvent
     | ToolExecutionEndEvent
 )
+
+# The loop hands every Agent Event to a function like this
+AgentEventSink = Callable[[AgentEvent], None]
