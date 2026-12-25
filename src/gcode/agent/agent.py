@@ -8,6 +8,7 @@ from gcode.ai.types import Message, Model, UserMessage
 
 
 class Agent:
+    # `tools` is a Sequence, so that a list of some kind of AgentTool fits too
     def __init__(
         self, stream: StreamFn, system_prompt: str, tools: Sequence[AgentTool]
     ) -> None:
