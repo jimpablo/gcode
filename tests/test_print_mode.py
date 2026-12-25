@@ -33,9 +33,24 @@ def test_answers_one_question(gcode: Gcode, server: FakeServer):
     assert request.body == {
         "model": "first-model",
         "max_tokens": 16384,
+        # The next test looks at these two
+        "system": request.body["system"],
+        "tools": request.body["tools"],
         "messages": [{"role": "user", "content": "Say hi"}],
         "stream": True,
     }
+
+
+def test_model_knows_the_tools_and_the_folder(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello")
+
+    gcode.run("Say hi")
+
+    body = server.requests[0].body
+    assert [tool["name"] for tool in body["tools"]] == ["read"]
+    assert "\n- read: " in body["system"]
+    assert str(gcode.project) in body["system"]
 
 
 def test_shows_text_while_it_arrives(gcode: Gcode, server: FakeServer):
@@ -52,6 +67,18 @@ def test_shows_text_while_it_arrives(gcode: Gcode, server: FakeServer):
 
     assert first_part == "Hello"
     assert rest == " world\n"
+
+
+def test_text_does_not_end_in_blank_lines(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    read_call = ("read", {"path": "hello.py"})
+    server.say("\n\n", tool_calls=[read_call], stop_reason="tool_use")
+    server.say("Once more.\n\n", tool_calls=[read_call], stop_reason="tool_use")
+    server.say("One\n", "\nTwo\n")
+
+    result = gcode.run("Go")
+
+    assert result.stdout == "Once more.\nOne\n\nTwo\n"
 
 
 def test_model_error_goes_to_stderr(gcode: Gcode, server: FakeServer):

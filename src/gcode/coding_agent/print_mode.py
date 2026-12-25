@@ -9,17 +9,33 @@ from gcode.coding_agent.agent_session import AgentSession
 async def run_print_mode(session: AgentSession, prompt: str) -> int:
     """Print the answer to stdout and the rest to stderr. Return the exit code."""
     exit_code = 0
+    # Line breaks and spaces wait here until more text follows. Some models end their
+    # text with blank lines, or send nothing else.
+    waiting = ""
     async for event in session.prompt(prompt):
         if event.type == "message_update":
             update = event.assistant_message_event
             if update.type == "text_delta":
-                print(update.delta, end="", flush=True)
+                text = waiting + update.delta
+                visible = text.rstrip()
+                waiting = text.removeprefix(visible)
+                print(visible, end="", flush=True)
         elif event.type == "message_end" and event.message.role == "assistant":
-            if any(part.type == "text" for part in event.message.content):
+            waiting = ""
+            parts = event.message.content
+            if any(part.type == "text" and part.text.strip() for part in parts):
                 print(flush=True)
             if event.message.stop_reason == "error":
                 print(f"Error: {event.message.error_message}", file=sys.stderr)
                 exit_code = 1
+        elif event.type == "tool_execution_start":
+            target = event.args.get("path", "")
+            print(
+                f"{event.tool_name} {target} ... ", end="", file=sys.stderr, flush=True
+            )
+        elif event.type == "tool_execution_end":
+            outcome = f"failed: {event.result}" if event.is_error else "ok"
+            print(outcome, file=sys.stderr)
         elif event.type == "agent_end":
             print(_describe_usage(event.messages), file=sys.stderr)
     return exit_code

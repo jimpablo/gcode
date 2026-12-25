@@ -8,6 +8,7 @@ many, or one reply left over, fails the test.
 import json
 import threading
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Self
@@ -37,6 +38,7 @@ class FakeServer:
         self.requests: list[Request] = []
         self._replies: deque[Reply] = deque()
         self._extra_requests = 0
+        self._tool_calls = 0
         self._http = ThreadingHTTPServer(("127.0.0.1", 0), self._make_handler())
         self.url = f"http://127.0.0.1:{self._http.server_port}"
 
@@ -58,8 +60,10 @@ class FakeServer:
     def say(
         self,
         *text: str | threading.Event,
+        tool_calls: Sequence[tuple[str, dict[str, Any]]] = (),
         thinking: str = "",
         signature: str = "",
+        hidden_thinking: str = "",
         stop_reason: str = "end_turn",
         input_tokens: int = 1,
         output_tokens: int = 1,
@@ -67,14 +71,18 @@ class FakeServer:
         cache_write_tokens: int = 0,
         counts_input_last: bool = False,
         omits_final_usage: bool = False,
+        overlapping_tool_calls: bool = False,
         cut_off: bool = False,
     ) -> None:
         """Line up an answer. Each string is sent on its own, like a real model does.
 
-        Three options copy what some providers do:
+        These options copy what some providers do:
+        - `hidden_thinking`: a part of the thinking is encrypted.
         - `counts_input_last`: the first event says 0 input tokens, and the last one
           has the real number.
         - `omits_final_usage`: the last event has no token counts at all.
+        - `overlapping_tool_calls`: the next Tool Call starts before the last one has
+          stopped.
         - `cut_off`: the connection closes before the answer is finished.
         """
         last_event: dict[str, Any] = {
@@ -100,32 +108,64 @@ class FakeServer:
             },
         }
         pieces: list[bytes | threading.Event] = [_sse("message_start", message=message)]
-        text_index = 0
+        index = 0
         # Some models keep their thinking to themselves and send only the signature
         if thinking or signature:
-            text_index = 1
             block = {"type": "thinking", "thinking": "", "signature": ""}
-            pieces.append(_sse("content_block_start", index=0, content_block=block))
+            pieces.append(_sse("content_block_start", index=index, content_block=block))
             if thinking:
-                pieces.append(_delta(0, type="thinking_delta", thinking=thinking))
-            pieces.append(_delta(0, type="signature_delta", signature=signature))
-            pieces.append(_sse("content_block_stop", index=0))
-        block = {"type": "text", "text": ""}
-        pieces.append(
-            _sse("content_block_start", index=text_index, content_block=block)
-        )
-        for part in text:
-            if isinstance(part, threading.Event):
-                pieces.append(part)
-            else:
-                pieces.append(_delta(text_index, type="text_delta", text=part))
-        if not cut_off:
-            pieces += [
-                _sse("content_block_stop", index=text_index),
-                _sse("message_delta", **last_event),
-                _sse("message_stop"),
-            ]
+                pieces.append(_delta(index, type="thinking_delta", thinking=thinking))
+            pieces.append(_delta(index, type="signature_delta", signature=signature))
+            pieces.append(_sse("content_block_stop", index=index))
+            index += 1
+        if hidden_thinking:
+            block = {"type": "redacted_thinking", "data": hidden_thinking}
+            pieces.append(_sse("content_block_start", index=index, content_block=block))
+            pieces.append(_sse("content_block_stop", index=index))
+            index += 1
+        if text:
+            block = {"type": "text", "text": ""}
+            pieces.append(_sse("content_block_start", index=index, content_block=block))
+            for part in text:
+                if isinstance(part, threading.Event):
+                    pieces.append(part)
+                else:
+                    pieces.append(_delta(index, type="text_delta", text=part))
+            pieces.append(_sse("content_block_stop", index=index))
+            index += 1
+        stops = []
+        for name, arguments in tool_calls:
+            self._tool_calls += 1
+            block = {
+                "type": "tool_use",
+                "id": f"call_{self._tool_calls}",
+                "name": name,
+                "input": {},
+            }
+            pieces.append(_sse("content_block_start", index=index, content_block=block))
+            # Real models send the arguments bit by bit too
+            whole = json.dumps(arguments)
+            middle = len(whole) // 2
+            for part in (whole[:middle], whole[middle:]):
+                pieces.append(_delta(index, type="input_json_delta", partial_json=part))
+            stops.append(_sse("content_block_stop", index=index))
+            if not overlapping_tool_calls:
+                pieces.append(stops.pop())
+            index += 1
+        pieces += stops
+        if cut_off:
+            pieces.pop()
+        else:
+            pieces += [_sse("message_delta", **last_event), _sse("message_stop")]
         self._replies.append(Reply(200, "text/event-stream", pieces))
+
+    def call_tools(self, *calls: tuple[str, dict[str, Any]], **options: Any) -> None:
+        """Line up a reply that asks for tools. Each call is a name and its arguments.
+
+        The first call gets the id "call_1", the next one "call_2", and so on.
+        `options` are the ones of `say`.
+        """
+        self.say(tool_calls=calls, stop_reason="tool_use", **options)
 
     def fail(self, status: int, message: str) -> None:
         """Line up an HTTP error."""
