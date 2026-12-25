@@ -41,6 +41,16 @@ def echo_tool(
     )
 
 
+def recording_tool(texts: list[str]) -> AgentTool:
+    """Make a tool called "echo" that also adds each text it gets to `texts`."""
+
+    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
+        texts.append(arguments.text)
+        return arguments.text
+
+    return echo_tool(echo)
+
+
 def run(agent: Agent, text: str, faux: Faux) -> list[AgentEvent]:
     """Carry out one Run and collect its Agent Events."""
 
@@ -219,10 +229,10 @@ def test_model_hears_about_a_tool_that_fails(faux: Faux, error: Exception, reaso
     [
         ("sing", {"text": "Hello"}, "Tool sing not found"),
         # Not even the name of the tool is right, so that comes first
-        ("sing", "not a JSON object", "Tool sing not found"),
+        ("sing", "null", "Tool sing not found"),
         ("echo", {}, "Field required"),
         ("echo", {"text": 5}, "should be a valid string"),
-        ("echo", "not a JSON object", "not a JSON object"),
+        ("echo", "null", "not a JSON object: null"),
     ],
 )
 def test_run_goes_on_after_a_bad_tool_call(
@@ -245,18 +255,13 @@ def test_run_goes_on_after_a_bad_tool_call(
 
 def test_tool_calls_in_a_reply_that_got_too_long_do_not_run(faux: Faux):
     texts = []
-
-    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
-        texts.append(arguments.text)
-        return arguments.text
-
     faux.call_tools(
         ("echo", {"text": "first"}), ("echo", {"text": "second"}), too_long=True
     )
     faux.call_tools(("echo", {"text": "third"}))
     faux.say("Done")
 
-    events = run(Agent(faux.stream, "", [echo_tool(echo)]), "Go", faux)
+    events = run(Agent(faux.stream, "", [recording_tool(texts)]), "Go", faux)
 
     assert texts == ["third"]
     first, second = faux.contexts[1].messages[-2:]
@@ -283,15 +288,10 @@ def test_before_tool_call_can_block_a_tool(
     faux: Faux, before_tool_call: BeforeToolCall
 ):
     texts = []
-
-    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
-        texts.append(arguments.text)
-        return arguments.text
-
     faux.call_tools(("echo", {"text": "secret"}), ("echo", {"text": "Hello"}))
     faux.say("Done")
 
-    agent = Agent(faux.stream, "", [echo_tool(echo)], before_tool_call)
+    agent = Agent(faux.stream, "", [recording_tool(texts)], before_tool_call)
     events = run(agent, "Go", faux)
 
     assert texts == ["Hello"]
@@ -315,7 +315,7 @@ def test_before_tool_call_only_sees_calls_that_can_run(faux: Faux):
     faux.call_tools(
         ("sing", {"text": "Hello"}),
         ("echo", {}),
-        ("echo", "not a JSON object"),
+        ("echo", "null"),
         ("echo", {"text": "Hello"}),
     )
     faux.say("Done")
@@ -328,14 +328,9 @@ def test_before_tool_call_only_sees_calls_that_can_run(faux: Faux):
 
 def test_tool_calls_in_a_failed_reply_do_not_run(faux: Faux):
     texts = []
-
-    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
-        texts.append(arguments.text)
-        return arguments.text
-
     faux.fail("the connection closed", ("echo", {"text": "Hello"}))
 
-    events = run(Agent(faux.stream, "", [echo_tool(echo)]), "Go", faux)
+    events = run(Agent(faux.stream, "", [recording_tool(texts)]), "Go", faux)
 
     assert texts == []
     assert [event.type for event in events[-2:]] == ["turn_end", "agent_end"]

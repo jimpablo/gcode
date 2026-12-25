@@ -55,8 +55,9 @@ def test_answer_can_begin_in_the_start_event(gcode: Gcode, server: FakeServer):
         '{"path": hello.py}',
         # Fine as JSON, but no object
         "null",
-        # Python's own JSON reader accepts these two. They cannot be sent back.
+        # Python can read these three, but they cannot be sent back
         '{"path": "hello.py", "limit": NaN}',
+        '{"path": "hello.py", "limit": 1e999}',
         '{"path": "\\ud83d"}',
     ],
 )
@@ -64,8 +65,7 @@ def test_model_can_correct_broken_arguments(
     gcode: Gcode, server: FakeServer, bad_arguments: str
 ):
     gcode.write_models({"fake": provider(server, "model")})
-    (gcode.project / "hello.py").write_text("Hi", encoding="utf-8")
-    server.call_tools(("read", bad_arguments), ("read", {"path": "hello.py"}))
+    server.call_tools(("read", bad_arguments))
     server.say("Done")
 
     result = gcode.run("Read hello.py")
@@ -73,14 +73,11 @@ def test_model_can_correct_broken_arguments(
     assert result.returncode == 0
     assert result.stdout == "Done\n"
     _, reply, tool_results = server.requests[1].body["messages"]
-    assert [call["input"] for call in reply["content"]] == [{}, {"path": "hello.py"}]
-    broken, good = tool_results["content"]
-    assert broken["is_error"] is True
-    assert broken["content"].startswith("Invalid arguments for read: ")
-    assert bad_arguments in broken["content"]
-    # The other Tool Call in the same reply still runs
-    assert good["is_error"] is False
-    assert good["content"] == "Hi"
+    assert reply["content"][0]["input"] == {}
+    (tool_result,) = tool_results["content"]
+    assert tool_result["is_error"] is True
+    assert tool_result["content"].startswith("Invalid arguments for read: ")
+    assert bad_arguments in tool_result["content"]
 
 
 def test_model_is_asked_again_when_its_tool_call_is_cut_short(

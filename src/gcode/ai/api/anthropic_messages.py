@@ -1,5 +1,6 @@
 """Talks to a model in the Anthropic Messages format."""
 
+import json
 from collections.abc import AsyncIterator
 
 from anthropic import AsyncAnthropic
@@ -15,7 +16,6 @@ from anthropic.types import (
     ToolUseBlockParam,
 )
 from anthropic.types import Usage as ApiUsage
-from pydantic_core import from_json
 
 from gcode.ai.types import (
     AssistantContent,
@@ -149,12 +149,15 @@ def _start_part(event: RawContentBlockStartEvent) -> AssistantContent | None:
 def _fill_in_arguments(call: ToolCall, json_text: str) -> None:
     """Read the arguments. If they are broken, note why, so the model can hear it."""
     try:
-        # Stricter than json.loads, which accepts some values that cannot be sent back
-        value = from_json(json_text, allow_inf_nan=False)
+        value = json.loads(json_text)
         if not isinstance(value, dict):
             raise TypeError("not a JSON object")
+        # Python reads some values that cannot be sent back, such as NaN or half an
+        # emoji. That would break the next request, so try it now.
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode()
         call.arguments = value
     except (ValueError, TypeError) as error:
+        call.arguments = {}
         call.arguments_error = f"{error}\n\nReceived arguments:\n{json_text}"
 
 

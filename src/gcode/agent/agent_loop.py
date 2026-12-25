@@ -156,9 +156,7 @@ async def _run_tool(
             "the arguments may be cut off. Call the tool again with all of them. "
             "If they are too long for one reply, split the work into smaller steps."
         )
-    tool = next((tool for tool in tools if tool.name == call.name), None)
-    if tool is None:
-        raise ValueError(f"Tool {call.name} not found")
+    tool = _find_tool(call.name, tools)
     if call.arguments_error:
         raise ValueError(f"Invalid arguments for {call.name}: {call.arguments_error}")
     arguments = tool.parameters.model_validate(call.arguments)
@@ -167,3 +165,10 @@ async def _run_tool(
         if reason is not None:
             raise PermissionError(f"Tool {call.name} was blocked: {reason}")
     return await tool.execute(arguments, on_update)
+
+
+def _find_tool(name: str, tools: Sequence[AgentTool]) -> AgentTool:
+    for tool in tools:
+        if tool.name == name:
+            return tool
+    raise ValueError(f"Tool {name} not found")

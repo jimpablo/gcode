@@ -22,8 +22,8 @@ StreamFn = Callable[[Model, Context], AsyncIterator[AssistantMessageEvent]]
 # A tool can call this while it runs, to show the result so far
 ToolUpdateCallback = Callable[[str], None]
 
-# Looks at a Tool Call right before the tool runs. None lets it run. A text blocks it,
-# and tells the model why.
+# Looks at a Tool Call right before the tool runs. It returns None to let the tool run,
+# or a reason to block it. The model gets to see the reason.
 BeforeToolCall = Callable[[ToolCall], Awaitable[str | None]]
 
 
