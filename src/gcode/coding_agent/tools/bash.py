@@ -3,16 +3,15 @@
 import asyncio
 import contextlib
 import os
-import shutil
 import signal
 import subprocess
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryFile
-from typing import IO, BinaryIO
+from typing import IO
 
 from pydantic import BaseModel, Field
 
 from gcode.agent.types import ToolUpdateCallback
+from gcode.coding_agent.tools.command_output import CommandOutput
 from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
 from gcode.coding_agent.types import ToolDefinition
 
@@ -30,16 +29,15 @@ def create_bash_tool(cwd: Path) -> ToolDefinition:
     """Make a bash tool. Every command starts in `cwd`."""
 
     async def execute(arguments: BashArguments, _: ToolUpdateCallback) -> str:
-        # The output can be huge, so it goes to a file and not into memory
-        with TemporaryFile() as output:
-            problem = ""
+        problem = ""
+        with CommandOutput() as output:
             try:
                 exit_code = await _run_command(arguments, cwd, output)
                 if exit_code != 0:
                     problem = f"Command exited with code {exit_code}"
             except TimeoutError:
                 problem = f"Command timed out after {arguments.timeout} seconds"
-            text = _read_end(output) or "(no output)"
+            text = output.read_end() or "(no output)"
         if problem:
             raise RuntimeError(f"{text}\n\n{problem}")
         return text
@@ -60,11 +58,13 @@ def create_bash_tool(cwd: Path) -> ToolDefinition:
     )
 
 
-async def _run_command(arguments: BashArguments, cwd: Path, output: BinaryIO) -> int:
-    """Run the command, copy what it prints to `output`, and return its exit code.
+async def _run_command(
+    arguments: BashArguments, cwd: Path, output: CommandOutput
+) -> int:
+    """Run the command, add what it prints to `output`, and return its exit code.
 
-    When it takes too long, or when this task is cancelled, stop the command and
-    everything it started. Only then pass the TimeoutError or CancelledError on.
+    When it takes too long, or when this task is cancelled, stop the command first,
+    with its whole process group. Then pass the TimeoutError or CancelledError on.
     """
     # asyncio can start programs too, but it can be cancelled halfway. Then it stops
     # bash and forgets what bash has started. Popen always tells us the process id.
@@ -74,7 +74,8 @@ async def _run_command(arguments: BashArguments, cwd: Path, output: BinaryIO) ->
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        # Puts the command and all that it starts in one new process group
+        # Starts a new process group, with the same id as the process. All that the
+        # command starts is in it too, except for programs that make their own group.
         start_new_session=True,
     )
     assert process.stdout is not None
@@ -82,29 +83,30 @@ async def _run_command(arguments: BashArguments, cwd: Path, output: BinaryIO) ->
     try:
         async with asyncio.timeout(arguments.timeout):
             await asyncio.to_thread(process.wait)
-        return await _finish(process, copying)
+        return await _wait_for_end(process, copying)
     except TimeoutError, asyncio.CancelledError:
-        # There may be nothing left to stop. macOS then says "permission denied"
-        # when the processes have ended, but nobody has asked for their exit code yet.
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, signal.SIGKILL)
-        await _finish(process, copying)
+        await _stop_group(process.pid)
+        await _wait_for_end(process, copying)
         raise
+    finally:
+        copying.cancel()
 
 
-async def _copy_output(pipe: IO[bytes], output: BinaryIO) -> None:
+async def _copy_output(pipe: IO[bytes], output: CommandOutput) -> None:
     reader = asyncio.StreamReader()
     transport, _ = await asyncio.get_running_loop().connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), pipe
     )
     try:
         while chunk := await reader.read(64 * 1024):
-            output.write(chunk)
+            output.add(chunk)
     finally:
         transport.close()
 
 
-async def _finish(process: subprocess.Popen[bytes], copying: asyncio.Task) -> int:
+async def _wait_for_end(
+    process: subprocess.Popen[bytes], copying: asyncio.Task[None]
+) -> int:
     """Wait for the command and the rest of its output, and return the exit code."""
     exit_code = await asyncio.to_thread(process.wait)
     # A program that the command left in the background may keep the output open for
@@ -114,37 +116,12 @@ async def _finish(process: subprocess.Popen[bytes], copying: asyncio.Task) -> in
     return exit_code
 
 
-def _read_end(output: BinaryIO) -> str:
-    """Return the end of the output. If that is not all, save all of it to a file."""
-    max_bytes = MAX_KB * 1024
-    output.seek(0)
-    total = sum(1 for _ in output)
-    size = output.tell()
-    if total <= MAX_LINES and size <= max_bytes:
-        output.seek(0)
-        return _to_text(output.read().removesuffix(b"\n"))
-
-    # Start one byte early. The first piece is then a line that is cut, or the empty
-    # end of the line before. Either way it has to go.
-    output.seek(max(0, size - max_bytes - 1))
-    end = output.read().removesuffix(b"\n")
-    lines = end.split(b"\n")[1:][-MAX_LINES:]
-    if any(lines):
-        text = _to_text(b"\n".join(lines))
-        shown = f"lines {total - len(lines) + 1}-{total} of {total}"
-    else:
-        # The last line alone is too long, so show its end
-        text = _to_text(end[-max_bytes:])
-        shown = f"the last {MAX_KB}KB"
-
-    output.seek(0)
-    with NamedTemporaryFile(
-        prefix="gcode-bash-", suffix=".log", delete=False
-    ) as full_output:
-        shutil.copyfileobj(output, full_output)
-    return f"{text}\n\n[Showing {shown}. Full output: {full_output.name}]"
-
-
-def _to_text(output: bytes) -> str:
-    # Commands can print anything. A byte that is not text becomes \ufffd.
-    return output.decode(errors="replace")
+async def _stop_group(group_id: int) -> None:
+    """Stop all processes of the group."""
+    # One signal can miss a process that is just being started. So send it again until
+    # nobody is left to get it, for a second at most. Then the system answers with one
+    # of these errors: macOS uses PermissionError as long as an ended process is listed.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        for _ in range(100):
+            os.killpg(group_id, signal.SIGKILL)
+            await asyncio.sleep(0.01)

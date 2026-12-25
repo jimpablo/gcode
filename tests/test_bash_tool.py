@@ -111,8 +111,10 @@ def test_cancelled_tool_stops_everything_the_command_started(
         assert not run.done()
 
     # At its end, asyncio.run cancels the tasks that are still running, and waits
+    start = time.monotonic()
     asyncio.run(leave_halfway())
 
+    assert time.monotonic() - start < 30, "The command went on until its own end"
     assert_all_stopped(pids_file)
 
 
@@ -195,9 +197,35 @@ def test_line_that_is_too_long_shows_its_end(
     shown, note, full_output = split_long_output(tool_result["content"])
     assert shown.startswith("xxx")
     assert shown.rstrip().endswith("xxxthe end")
-    assert 51_190 <= len(shown) <= 51_200
+    assert len(shown) == 51_200
     assert note == "the last 50KB"
     assert full_output.decode() == text
+
+
+def test_line_of_exactly_50_kb_is_not_too_long(gcode: Gcode, server: FakeServer):
+    (gcode.project / "fits.txt").write_text("x" * 51_200 + "\n", encoding="utf-8")
+
+    (tool_result,) = bash(gcode, server, {"command": "cat fits.txt"})
+
+    assert tool_result["content"] == "x" * 51_200
+
+
+def test_empty_lines_count_too(gcode: Gcode, server: FakeServer):
+    gcode.env["TMPDIR"] = str(gcode.settings)
+
+    after_text, only_empty = bash(
+        gcode,
+        server,
+        {"command": "echo oops; yes '' | head -2500"},
+        {"command": "yes '' | head -60000"},
+    )
+
+    shown, note, _ = split_long_output(after_text["content"])
+    assert shown == "\n" * 1999
+    assert note == "lines 502-2501 of 2501"
+    shown, note, _ = split_long_output(only_empty["content"])
+    assert shown == "\n" * 1999
+    assert note == "lines 58001-60000 of 60000"
 
 
 def test_shows_output_that_is_not_utf_8(gcode: Gcode, server: FakeServer):
