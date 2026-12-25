@@ -66,17 +66,24 @@ class FakeServer:
         cache_read_tokens: int = 0,
         cache_write_tokens: int = 0,
         counts_input_last: bool = False,
+        omits_final_usage: bool = False,
         cut_off: bool = False,
     ) -> None:
         """Line up an answer. Each string is sent on its own, like a real model does.
 
-        With `counts_input_last`, the first event says 0 input tokens and the last one
-        has the real number. With `cut_off`, the connection closes before the answer
-        is finished.
+        Three options copy what some providers do:
+        - `counts_input_last`: the first event says 0 input tokens, and the last one
+          has the real number.
+        - `omits_final_usage`: the last event has no token counts at all.
+        - `cut_off`: the connection closes before the answer is finished.
         """
-        final_usage = {"output_tokens": output_tokens}
+        last_event: dict[str, Any] = {
+            "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+        }
+        if not omits_final_usage:
+            last_event["usage"] = {"output_tokens": output_tokens}
         if counts_input_last:
-            final_usage["input_tokens"] = input_tokens
+            last_event["usage"]["input_tokens"] = input_tokens
         message = {
             "id": "msg_fake",
             "type": "message",
@@ -94,15 +101,15 @@ class FakeServer:
         }
         pieces: list[bytes | threading.Event] = [_sse("message_start", message=message)]
         text_index = 0
-        if thinking:
+        # Some models keep their thinking to themselves and send only the signature
+        if thinking or signature:
             text_index = 1
             block = {"type": "thinking", "thinking": "", "signature": ""}
-            pieces += [
-                _sse("content_block_start", index=0, content_block=block),
-                _delta(0, type="thinking_delta", thinking=thinking),
-                _delta(0, type="signature_delta", signature=signature),
-                _sse("content_block_stop", index=0),
-            ]
+            pieces.append(_sse("content_block_start", index=0, content_block=block))
+            if thinking:
+                pieces.append(_delta(0, type="thinking_delta", thinking=thinking))
+            pieces.append(_delta(0, type="signature_delta", signature=signature))
+            pieces.append(_sse("content_block_stop", index=0))
         block = {"type": "text", "text": ""}
         pieces.append(
             _sse("content_block_start", index=text_index, content_block=block)
@@ -115,11 +122,7 @@ class FakeServer:
         if not cut_off:
             pieces += [
                 _sse("content_block_stop", index=text_index),
-                _sse(
-                    "message_delta",
-                    delta={"stop_reason": stop_reason, "stop_sequence": None},
-                    usage=final_usage,
-                ),
+                _sse("message_delta", **last_event),
                 _sse("message_stop"),
             ]
         self._replies.append(Reply(200, "text/event-stream", pieces))
@@ -128,24 +131,26 @@ class FakeServer:
         """Line up an HTTP error."""
         self._replies.append(_error_reply(status, message))
 
+    def _next_reply(self, request: Request) -> Reply:
+        """Remember the request, and use up one reply for it."""
+        self.requests.append(request)
+        if not self._replies:
+            self._extra_requests += 1
+            return _error_reply(400, "no reply left")
+        return self._replies.popleft()
+
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
         server = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                server.requests.append(
-                    Request(
-                        path=self.path,
-                        authorization=self.headers["Authorization"],
-                        body=json.loads(body),
-                    )
+                request = Request(
+                    path=self.path,
+                    authorization=self.headers["Authorization"],
+                    body=json.loads(body),
                 )
-                if server._replies:
-                    reply = server._replies.popleft()
-                else:
-                    server._extra_requests += 1
-                    reply = _error_reply(400, "no reply left")
+                reply = server._next_reply(request)
                 self.send_response(reply.status)
                 self.send_header("Content-Type", reply.content_type)
                 self.end_headers()

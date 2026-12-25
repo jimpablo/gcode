@@ -14,20 +14,30 @@ from fake_server import FakeServer
 GCODE = Path(sys.executable).parent / "gcode"
 
 
+def provider(server: FakeServer, *model_ids: str) -> dict[str, Any]:
+    """A models.json entry for a Provider that lives at the fake server."""
+    return {
+        "baseUrl": server.url,
+        "api": "anthropic-messages",
+        "apiKey": "test-key",
+        "models": [{"id": model_id} for model_id in model_ids],
+    }
+
+
 class Gcode:
     """Runs the real gcode command in its own project folder, with its own settings."""
 
     def __init__(self, folder: Path) -> None:
-        self.home = folder / "home"
+        self.settings = folder / "settings"
         self.project = folder / "project"
-        self.home.mkdir()
+        self.settings.mkdir()
         self.project.mkdir()
         # A clean environment: no real keys, and no proxy on the way to the fake server
-        self.env = {"GCODE_HOME": str(self.home), "NO_PROXY": "127.0.0.1"}
+        self.env = {"GCODE_HOME": str(self.settings), "NO_PROXY": "127.0.0.1"}
 
     def write_models(self, providers: dict[str, Any]) -> None:
         text = json.dumps({"providers": providers})
-        (self.home / "models.json").write_text(text, encoding="utf-8")
+        (self.settings / "models.json").write_text(text, encoding="utf-8")
 
     def start(self, *args: str) -> subprocess.Popen[str]:
         return subprocess.Popen(

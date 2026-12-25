@@ -13,14 +13,14 @@ class ConfigError(Exception):
 
 
 class ModelEntry(BaseModel):
-    id: str
-    max_tokens: int = Field(default=16384, alias="maxTokens")
+    id: str = Field(min_length=1)
+    max_tokens: int = Field(default=16384, gt=0, alias="maxTokens")
 
 
 class ProviderEntry(BaseModel):
-    base_url: str = Field(alias="baseUrl")
+    base_url: str = Field(min_length=1, alias="baseUrl")
     api: Api
-    api_key: str = Field(alias="apiKey", repr=False)
+    api_key: str = Field(min_length=1, alias="apiKey", repr=False)
     models: list[ModelEntry]
 
 
@@ -40,11 +40,10 @@ def select_model(name: str | None = None) -> Model:
         raise ConfigError(f"Cannot use {path}: {error}") from error
 
     # Split at the first slash only: a model id can have slashes of its own
-    wanted_provider, _, wanted_id = (name or "").partition("/")
+    wanted = None if name is None else name.split("/", 1)
     for provider_name, provider in config.providers.items():
         for entry in provider.models:
-            is_wanted = provider_name == wanted_provider and entry.id == wanted_id
-            if name is None or is_wanted:
+            if wanted is None or wanted == [provider_name, entry.id]:
                 return Model(
                     provider=provider_name,
                     id=entry.id,

@@ -61,7 +61,7 @@ async def _read_reply(
         events = await client.messages.create(
             model=model.id,
             max_tokens=model.max_tokens,
-            messages=[_to_api_message(message) for message in context.messages],
+            messages=_to_api_messages(context.messages),
             stream=True,
         )
         async for event in events:
@@ -93,8 +93,14 @@ async def _read_reply(
                         raise RuntimeError(f"The model stopped early: {reason}")
 
 
-def _record_usage(reported: ApiUsage | MessageDeltaUsage, usage: Usage) -> None:
-    """Copy the counts. The last event has newer ones, but may leave some out."""
+def _record_usage(reported: ApiUsage | MessageDeltaUsage | None, usage: Usage) -> None:
+    """Copy the token counts that are there.
+
+    The last event has newer counts than the first one, but some Providers leave
+    part of them out, or all of them.
+    """
+    if reported is None:
+        return
     if reported.input_tokens is not None:
         usage.input = reported.input_tokens
     if reported.output_tokens is not None:
@@ -105,13 +111,16 @@ def _record_usage(reported: ApiUsage | MessageDeltaUsage, usage: Usage) -> None:
         usage.cache_write = reported.cache_creation_input_tokens
 
 
-def _to_api_message(message: Message) -> MessageParam:
-    if message.role == "user":
-        return {"role": "user", "content": message.content}
-    return {
-        "role": "assistant",
-        "content": [_to_api_content(part) for part in message.content],
-    }
+def _to_api_messages(messages: list[Message]) -> list[MessageParam]:
+    result: list[MessageParam] = []
+    for message in messages:
+        if message.role == "user":
+            result.append({"role": "user", "content": message.content})
+        # A failed reply is not finished, or even empty, so the model never sees it
+        elif message.stop_reason != "error":
+            content = [_to_api_content(part) for part in message.content]
+            result.append({"role": "assistant", "content": content})
+    return result
 
 
 def _to_api_content(

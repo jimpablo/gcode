@@ -16,7 +16,7 @@ class Model(BaseModel):
     id: str
     api: Api
     base_url: str
-    # repr=False keeps the key out of logs and error messages
+    # repr=False hides the key when a Model is printed
     api_key: str = Field(repr=False)
     max_tokens: int
 

@@ -30,7 +30,7 @@ def fake_model(server: FakeServer) -> Model:
 
 
 def run(agent: Agent, text: str, model: Model) -> list[AgentEvent]:
-    """Carry out one Run and collect its events."""
+    """Carry out one Run and collect its Agent Events."""
 
     async def collect() -> list[AgentEvent]:
         return [event async for event in agent.prompt(text, model)]
@@ -39,7 +39,7 @@ def run(agent: Agent, text: str, model: Model) -> list[AgentEvent]:
 
 
 def describe(event: AgentEvent) -> str:
-    """Name an event, and say whose message it is about."""
+    """Name an Agent Event, and say whose message it is about."""
     if event.type == "message_update":
         return f"message_update {event.assistant_message_event.type}"
     if event.type == "message_start" or event.type == "message_end":
@@ -47,7 +47,7 @@ def describe(event: AgentEvent) -> str:
     return event.type
 
 
-def test_run_without_tools_reports_events_in_order(server: FakeServer):
+def test_run_without_tools_reports_agent_events_in_order(server: FakeServer):
     server.say("Hel", "lo", thinking="A greeting.")
 
     events = run(Agent(stream), "Say hi", fake_model(server))
@@ -125,6 +125,18 @@ def test_input_tokens_can_arrive_at_the_end(server: FakeServer):
     assert reply.usage == Usage(input=11, output=22)
 
 
+def test_reply_is_complete_without_a_final_token_count(server: FakeServer):
+    server.say("Hello", input_tokens=11, omits_final_usage=True)
+    agent = Agent(stream)
+
+    run(agent, "Say hi", fake_model(server))
+
+    reply = agent.messages[-1]
+    assert isinstance(reply, AssistantMessage)
+    assert reply.stop_reason == "stop"
+    assert reply.usage == Usage(input=11)
+
+
 @pytest.mark.parametrize(
     ("sent", "recorded"), [("max_tokens", "length"), ("refusal", "error")]
 )
@@ -163,4 +175,18 @@ def test_second_run_sends_the_first_one_along(server: FakeServer):
             ],
         },
         {"role": "user", "content": "Once more"},
+    ]
+
+
+def test_next_run_leaves_a_failed_reply_out(server: FakeServer):
+    server.fail(400, "bad request")
+    server.say("Hello")
+    agent = Agent(stream)
+
+    run(agent, "Say hi", fake_model(server))
+    run(agent, "Try again", fake_model(server))
+
+    assert server.requests[1].body["messages"] == [
+        {"role": "user", "content": "Say hi"},
+        {"role": "user", "content": "Try again"},
     ]

@@ -22,7 +22,7 @@ class AgentStartEvent(BaseModel):
 
 
 class AgentEndEvent(BaseModel):
-    """Always the last event. `messages` holds everything this Run added."""
+    """Always the last Agent Event. `messages` holds all that this Run added."""
 
     type: Literal["agent_end"] = "agent_end"
     messages: list[Message]

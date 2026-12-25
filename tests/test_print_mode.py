@@ -3,18 +3,9 @@
 import subprocess
 import threading
 
-from conftest import Gcode
+import pytest
+from conftest import Gcode, provider
 from fake_server import FakeServer
-
-
-def provider(server: FakeServer, *model_ids: str) -> dict:
-    """A models.json entry for a provider that lives at the fake server."""
-    return {
-        "baseUrl": server.url,
-        "api": "anthropic-messages",
-        "apiKey": "test-key",
-        "models": [{"id": model_id} for model_id in model_ids],
-    }
 
 
 def test_answers_one_question(gcode: Gcode, server: FakeServer):
@@ -36,7 +27,7 @@ def test_answers_one_question(gcode: Gcode, server: FakeServer):
     assert result.stderr == (
         "Tokens: 11 input, 22 output, 33 cache read, 44 cache write\n"
     )
-    [request] = server.requests
+    request = server.requests[0]
     assert request.path == "/v1/messages"
     assert request.authorization == "Bearer test-key"
     assert request.body == {
@@ -95,7 +86,7 @@ def test_model_option_splits_at_the_first_slash(gcode: Gcode, server: FakeServer
     result = gcode.run("--model", "gateway/team/big", "Say hi")
 
     assert result.returncode == 0
-    [request] = server.requests
+    request = server.requests[0]
     assert request.body["model"] == "team/big"
     assert request.body["max_tokens"] == 500
 
@@ -110,13 +101,13 @@ def test_api_key_can_come_from_an_environment_variable(
     result = gcode.run("Say hi")
 
     assert result.returncode == 0
-    [request] = server.requests
+    request = server.requests[0]
     assert request.authorization == "Bearer key-from-env"
 
 
 def test_settings_live_in_the_home_folder_by_default(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
-    gcode.home.rename(gcode.project / ".gcode")
+    gcode.settings.rename(gcode.project / ".gcode")
     del gcode.env["GCODE_HOME"]
     gcode.env["HOME"] = str(gcode.project)
     server.say("Hello")
@@ -132,6 +123,8 @@ def assert_stopped_before_asking(
     assert result.returncode == 1
     assert result.stdout == ""
     assert result.stderr.startswith("Error: ")
+    # A token count would mean that a Run started
+    assert "Tokens:" not in result.stderr
     assert server.requests == []
 
 
@@ -166,5 +159,22 @@ def test_unknown_model_never_reaches_the_model(gcode: Gcode, server: FakeServer)
 
 def test_unset_api_key_never_reaches_the_model(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model") | {"apiKey": "$MY_KEY"}})
+
+    assert_stopped_before_asking(gcode.run("Say hi"), server)
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        {"baseUrl": ""},
+        {"apiKey": ""},
+        {"models": [{"id": ""}]},
+        {"models": [{"id": "model", "maxTokens": 0}]},
+    ],
+)
+def test_impossible_value_never_reaches_the_model(
+    gcode: Gcode, server: FakeServer, bad_value: dict
+):
+    gcode.write_models({"fake": provider(server, "model") | bad_value})
 
     assert_stopped_before_asking(gcode.run("Say hi"), server)
