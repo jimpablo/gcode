@@ -12,6 +12,7 @@ from gcode.ai.types import (
     Message,
     Model,
     Tool,
+    ToolCall,
     ToolResultMessage,
 )
 
@@ -20,6 +21,10 @@ StreamFn = Callable[[Model, Context], AsyncIterator[AssistantMessageEvent]]
 
 # A tool can call this while it runs, to show the result so far
 ToolUpdateCallback = Callable[[str], None]
+
+# Looks at a Tool Call right before the tool runs. None lets it run. A text blocks it,
+# and tells the model why.
+BeforeToolCall = Callable[[ToolCall], Awaitable[str | None]]
 
 
 class AgentTool(Tool):

@@ -86,6 +86,19 @@ def test_answer_cut_off_halfway_is_an_error(gcode: Gcode, server: FakeServer):
     assert result.stderr.startswith("Error: ")
 
 
+def test_answer_that_got_too_long_is_an_error(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Once upon a", stop_reason="max_tokens")
+
+    result = gcode.run("Tell me a story")
+
+    assert result.returncode == 1
+    # What did arrive can still be useful
+    assert result.stdout == "Once upon a\n"
+    assert result.stderr.startswith("Error: ")
+    assert "maxTokens" in result.stderr
+
+
 def test_model_option_splits_at_the_first_slash(gcode: Gcode, server: FakeServer):
     gateway = provider(server, "small", "team/big")
     gateway["models"][1]["maxTokens"] = 500

@@ -54,6 +54,9 @@ class ToolCall(BaseModel):
     id: str
     name: str
     arguments: dict[str, Any]
+    # Set when the model did not send a valid JSON object. Says what is wrong with it,
+    # and what the model sent. `arguments` is then empty.
+    arguments_error: str | None = None
 
 
 AssistantContent = TextContent | ThinkingContent | ToolCall

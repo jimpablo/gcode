@@ -34,7 +34,7 @@ List your providers and models in `~/.gcode/models.json`:
 
 - `api` is the format the provider speaks. Only `anthropic-messages` works so far, and many providers offer it.
 - `apiKey` can be `$NAME`. gcode then reads the key from that environment variable.
-- `maxTokens` is the longest reply to ask for. It is optional; the default is 16384.
+- `maxTokens` is the longest reply to ask for. It is optional; the default is 16384. Raise it when gcode says that an answer was cut off.
 - To keep the file somewhere else, set `GCODE_HOME` to that folder.
 
 Then ask for something:

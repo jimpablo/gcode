@@ -49,15 +49,63 @@ def test_answer_can_begin_in_the_start_event(gcode: Gcode, server: FakeServer):
     assert text["text"] == "Let me look."
 
 
-def test_arguments_that_are_no_object_do_not_crash(gcode: Gcode, server: FakeServer):
+@pytest.mark.parametrize(
+    "bad_arguments",
+    [
+        '{"path": hello.py}',
+        # Fine as JSON, but no object
+        "null",
+        # Python's own JSON reader accepts these two. They cannot be sent back.
+        '{"path": "hello.py", "limit": NaN}',
+        '{"path": "\\ud83d"}',
+    ],
+)
+def test_model_can_correct_broken_arguments(
+    gcode: Gcode, server: FakeServer, bad_arguments: str
+):
     gcode.write_models({"fake": provider(server, "model")})
-    server.call_tools(("read", "null"))
+    (gcode.project / "hello.py").write_text("Hi", encoding="utf-8")
+    server.call_tools(("read", bad_arguments), ("read", {"path": "hello.py"}))
+    server.say("Done")
 
-    result = gcode.run("Say hi")
+    result = gcode.run("Read hello.py")
 
-    assert result.returncode == 1
-    assert "Error: " in result.stderr
-    assert "Traceback" not in result.stderr
+    assert result.returncode == 0
+    assert result.stdout == "Done\n"
+    _, reply, tool_results = server.requests[1].body["messages"]
+    assert [call["input"] for call in reply["content"]] == [{}, {"path": "hello.py"}]
+    broken, good = tool_results["content"]
+    assert broken["is_error"] is True
+    assert broken["content"].startswith("Invalid arguments for read: ")
+    assert bad_arguments in broken["content"]
+    # The other Tool Call in the same reply still runs
+    assert good["is_error"] is False
+    assert good["content"] == "Hi"
+
+
+def test_model_is_asked_again_when_its_tool_call_is_cut_short(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.call_tools(
+        ("write", {"path": "a.txt", "content": "Hi"}),
+        ("write", '{"path": "b.txt", "content": "Hel'),
+        stop_reason="max_tokens",
+    )
+    server.say("Done")
+
+    result = gcode.run("Write two files")
+
+    assert result.returncode == 0
+    assert result.stdout == "Done\n"
+    assert list(gcode.project.iterdir()) == []
+    tool_results = server.requests[1].body["messages"][-1]["content"]
+    assert [part["tool_use_id"] for part in tool_results] == ["call_1", "call_2"]
+    for tool_result in tool_results:
+        assert tool_result["is_error"] is True
+        # The reason is the length, not the JSON
+        assert "length limit" in tool_result["content"]
+        assert "Invalid arguments" not in tool_result["content"]
 
 
 def test_thinking_goes_back_unchanged(gcode: Gcode, server: FakeServer):
