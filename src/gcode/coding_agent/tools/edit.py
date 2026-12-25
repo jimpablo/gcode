@@ -1,6 +1,7 @@
 """The edit tool: replaces parts of a file and leaves the rest alone."""
 
 import re
+from itertools import pairwise
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -13,6 +14,7 @@ from gcode.coding_agent.types import ToolDefinition
 class Edit(BaseModel):
     old_text: str = Field(
         alias="oldText",
+        min_length=1,
         description=(
             "Exact text to replace. It must be in the original file exactly once, "
             "and must not overlap with the oldText of another edit."
@@ -24,6 +26,7 @@ class Edit(BaseModel):
 class EditArguments(BaseModel):
     path: str = Field(description="Path to the file to edit (relative or absolute)")
     edits: list[Edit] = Field(
+        min_length=1,
         description=(
             "One or more replacements. Each oldText is looked up in the original file, "
             "not in the result of the edits before it."
@@ -39,7 +42,7 @@ def create_edit_tool(cwd: Path) -> ToolDefinition:
         original = path.read_bytes().decode()
         path.write_bytes(_apply_edits(original, arguments.edits).encode())
         count = len(arguments.edits)
-        return f"Successfully replaced {count} block(s) in {arguments.path}"
+        return f"Successfully made {count} edit(s) in {arguments.path}"
 
     return ToolDefinition(
         name="edit",
@@ -57,46 +60,52 @@ def create_edit_tool(cwd: Path) -> ToolDefinition:
 
 def _apply_edits(original: str, edits: list[Edit]) -> str:
     """Make all edits, or raise an error that says which one does not fit."""
-    # The file may have \r\n where the model writes \n, so search a copy with only \n
-    text = original.replace("\r\n", "\n")
-    # Where each character of `text` starts in `original`. There, \r\n takes up two.
-    starts = [match.start() for match in re.finditer(r"\r\n|.", original, re.DOTALL)]
-    starts.append(len(original))
+    # Models write \n, even when the file has \r\n. So search a copy with only \n.
+    copy = original.replace("\r\n", "\n")
 
     # Find every place first, so that one edit cannot change what another one finds
     places: list[tuple[int, int, int]] = []
     for number, edit in enumerate(edits):
         old_text = edit.old_text.replace("\r\n", "\n")
-        found = text.find(old_text)
-        if found == -1:
+        start = _find_once(copy, old_text, number)
+        places.append((start, start + len(old_text), number))
+    places.sort()
+    for (_, end, number), (next_start, _, next_number) in pairwise(places):
+        if next_start < end:
             raise ValueError(
-                f"edits[{number}]: oldText was not found. It must match the file "
-                "exactly, with all spaces and line breaks."
-            )
-        if text.find(old_text, found + 1) != -1:
-            raise ValueError(
-                f"edits[{number}]: oldText is in the file more than once. "
-                "Add more of the text around it."
-            )
-        places.append((starts[found], starts[found + len(old_text)], number))
-
-    # Put the new file together: what stays, a new text, what stays, and so on
-    pieces: list[str] = []
-    position = 0
-    previous = None
-    for start, end, number in sorted(places):
-        if start < position:
-            raise ValueError(
-                f"edits[{previous}] and edits[{number}] overlap. "
+                f"edits[{number}] and edits[{next_number}] overlap. "
                 "Merge them into one edit."
             )
+
+    # A \r\n is one character in the copy, but two in the original. This list says
+    # where each character of the copy is in the original.
+    positions = [match.start() for match in re.finditer(r"\r\n|.", original, re.DOTALL)]
+    positions.append(len(original))
+
+    # Go from the last place to the first, so that the earlier places do not move
+    result = original
+    for start, end, number in reversed(places):
+        line_end = _line_end(original, positions[start])
         new_text = edits[number].new_text.replace("\r\n", "\n")
-        pieces.append(original[position:start])
-        pieces.append(new_text.replace("\n", _line_end(original, start)))
-        position = end
-        previous = number
-    pieces.append(original[position:])
-    return "".join(pieces)
+        new_text = new_text.replace("\n", line_end)
+        result = result[: positions[start]] + new_text + result[positions[end] :]
+    return result
+
+
+def _find_once(text: str, old_text: str, number: int) -> int:
+    """Return where `old_text` starts. It must be in `text` exactly once."""
+    start = text.find(old_text)
+    if start == -1:
+        raise ValueError(
+            f"edits[{number}]: oldText was not found. It must match the file "
+            "exactly, with all spaces and line breaks."
+        )
+    if text.find(old_text, start + 1) != -1:
+        raise ValueError(
+            f"edits[{number}]: oldText is in the file more than once. "
+            "Add more of the text around it."
+        )
+    return start
 
 
 def _line_end(text: str, position: int) -> str:

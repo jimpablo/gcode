@@ -5,13 +5,17 @@ from conftest import Gcode, provider, use_tool
 from fake_server import FakeServer
 
 
+def edit(old_text: str, new_text: str) -> dict[str, str]:
+    return {"oldText": old_text, "newText": new_text}
+
+
 def test_reads_then_edits_then_answers(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     file = gcode.project / "hello.py"
     file.write_text('name = "you"\nprint("Hi", name)\n', encoding="utf-8")
-    edit = {"path": "hello.py", "edits": [{"oldText": "Hi", "newText": "Hello"}]}
+    arguments = {"path": "hello.py", "edits": [edit("Hi", "Hello")]}
     server.call_tools(("read", {"path": "hello.py"}))
-    server.call_tools(("edit", edit))
+    server.call_tools(("edit", arguments))
     server.say("It says Hello now.")
 
     result = gcode.run("Change Hi to Hello in hello.py")
@@ -47,7 +51,7 @@ def test_reads_then_edits_then_answers(gcode: Gcode, server: FakeServer):
         {
             "role": "assistant",
             "content": [
-                {"type": "tool_use", "id": "call_2", "name": "edit", "input": edit}
+                {"type": "tool_use", "id": "call_2", "name": "edit", "input": arguments}
             ],
         },
         {
@@ -56,16 +60,12 @@ def test_reads_then_edits_then_answers(gcode: Gcode, server: FakeServer):
                 {
                     "type": "tool_result",
                     "tool_use_id": "call_2",
-                    "content": "Successfully replaced 1 block(s) in hello.py",
+                    "content": "Successfully made 1 edit(s) in hello.py",
                     "is_error": False,
                 }
             ],
         },
     ]
-
-
-def edit(old_text: str, new_text: str) -> dict[str, str]:
-    return {"oldText": old_text, "newText": new_text}
 
 
 def test_edits_many_places_at_once(gcode: Gcode, server: FakeServer):
@@ -108,6 +108,25 @@ def test_one_bad_edit_changes_nothing(
     # The model learns which edit is wrong, and why
     assert "edits[1]" in tool_result["content"]
     assert reason in tool_result["content"]
+
+
+def test_empty_edits_are_errors(gcode: Gcode, server: FakeServer):
+    file = gcode.project / "fruit.txt"
+    file.write_text("apple\n", encoding="utf-8")
+
+    no_edits, no_old_text = use_tool(
+        gcode,
+        server,
+        "edit",
+        {"path": "fruit.txt", "edits": []},
+        {"path": "fruit.txt", "edits": [edit("", "pear")]},
+    )
+
+    assert file.read_text(encoding="utf-8") == "apple\n"
+    assert no_edits["is_error"] is True
+    assert "at least 1 item" in no_edits["content"]
+    assert no_old_text["is_error"] is True
+    assert "at least 1 character" in no_old_text["content"]
 
 
 def test_line_ends_stay_as_they_are(gcode: Gcode, server: FakeServer):
