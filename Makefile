@@ -5,4 +5,4 @@ check:
 	uv run ruff check
 	uv run ty check
 	uv run lint-imports
-	uv run pytest
+	uv run pytest -n auto
