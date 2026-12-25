@@ -40,7 +40,10 @@ def create_edit_tool(cwd: Path) -> ToolDefinition:
     async def execute(arguments: EditArguments, _: ToolUpdateCallback) -> str:
         path = resolve_to_cwd(arguments.path, cwd)
         original = path.read_bytes().decode()
-        path.write_bytes(_apply_edits(original, arguments.edits).encode())
+        changed = _apply_edits(original, arguments.edits)
+        if changed == original:
+            raise ValueError(f"No changes made to {arguments.path}")
+        path.write_bytes(changed.encode())
         count = len(arguments.edits)
         return f"Successfully made {count} edit(s) in {arguments.path}"
 
