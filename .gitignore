@@ -6,3 +6,6 @@
 # Python
 .venv/
 __pycache__/
+
+# Worktrees that Claude Code makes. Without this, ruff and ty check their files too.
+.claude/worktrees/
