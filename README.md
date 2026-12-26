@@ -2,9 +2,9 @@
 
 A minimal coding agent in Python, modeled on [pi](https://github.com/earendil-works/pi). Give it one request, and it reads, writes and edits files and runs commands to get it done.
 
-## Getting started
+## Install
 
-Install it with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+Install gcode with [uv](https://docs.astral.sh/uv/getting-started/installation/):
 
 ```sh
 git clone https://github.com/jimpablo/gcode.git
@@ -29,25 +29,30 @@ Add a model to `~/.gcode/models.json`. The provider must speak the Anthropic Mes
 }
 ```
 
-Set the key, and start gcode in the directory where you want it to work:
+Then set the key: `export DEEPSEEK_API_KEY="your-key"`.
+
+## Use
+
+Start gcode in the directory where you want it to work:
 
 ```sh
-export DEEPSEEK_API_KEY="your-key"
-cd /path/to/project
-gcode "Change Hi to Hello in hello.py"
+gcode "Change Hi to Hello in hello.py"             # do one task and print the answer
+gcode --model deepseek/deepseek-flash "Run tests"  # pick a model
+gcode models                                       # list your models
+gcode -h                                           # show all options
 ```
 
-gcode prints only the final answer. Press Ctrl+C to stop it.
+**gcode does not ask before it changes a file or runs a command.** Try it in a practice folder first.
 
-It uses the first model in the file. Run `gcode models` to list them all, and pick another with `--model deepseek/deepseek-flash`.
+## Develop
 
-## Permissions
+Run every check with one command:
 
-**gcode does not ask before it changes a file or runs a command.** It can do anything that you can do in a terminal, also outside the directory. Try it in a practice folder first.
+```sh
+make check
+```
 
-## Development
-
-Run every check with `make check`. Every PR runs the same command.
+It checks code style (ruff), types (ty), layers (import-linter) and tests (pytest). Every PR runs the same command.
 
 The code has three layers. Each layer may only import the ones below it:
 
