@@ -9,13 +9,15 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. It 
 ```sh
 git clone https://github.com/jimpablo/gcode.git
 cd gcode
-uv sync
-uv run gcode --help
+uv tool install --editable .
+gcode --help
 ```
 
-## Use
+Now `gcode` works in any folder. If your terminal cannot find it, run `uv tool update-shell` and open a new terminal. Keep the `gcode` folder: the command runs the code in it.
 
-List your providers and models in `~/.gcode/models.json`:
+## Set up a model
+
+You need an API key from at least one provider. List your providers and models in `~/.gcode/models.json`. Create the folder and the file if they are not there yet:
 
 ```json
 {
@@ -27,38 +29,69 @@ List your providers and models in `~/.gcode/models.json`:
       "models": [
         { "id": "claude-sonnet-5-6", "maxTokens": 32000 }
       ]
+    },
+    "deepseek": {
+      "baseUrl": "https://api.deepseek.com/anthropic",
+      "api": "anthropic-messages",
+      "apiKey": "$DEEPSEEK_API_KEY",
+      "models": [
+        { "id": "deepseek-flash", "maxTokens": 128000 }
+      ]
     }
   }
 }
 ```
+
+Keep only the providers you have a key for. You choose the provider names yourself, and one provider can list several models.
 
 - `api` is the format the provider speaks. Only `anthropic-messages` works so far, and many providers offer it.
 - `apiKey` can be `$NAME`. gcode then reads the key from that environment variable.
 - `maxTokens` is the longest reply to ask for. It is optional; the default is 16384. Raise it when gcode says that an answer was cut off.
 - To keep the file somewhere else, set `GCODE_HOME` to that folder.
 
-Then ask for something:
+These providers and models have been tried with gcode:
+
+| Provider | `baseUrl` | Model `id` |
+| --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com/anthropic` | `deepseek-flash` |
+| Zhipu | `https://open.bigmodel.cn/api/anthropic` | `glm-5.4`, `glm-5.3-flash` |
+| StepFun Step Plan (China) | `https://api.stepfun.com/step_plan` | `step-5`, `deepseek-v4.1-flash` |
+| Vercel AI Gateway | `https://ai-gateway.vercel.sh` | `deepseek/deepseek-v4.1-flash-1214` |
+
+Then put the key in the environment variable that `apiKey` names:
 
 ```sh
-uv run gcode "What does README.md say about layers?"
-uv run gcode "Change Hi to Hello in hello.py"
-uv run gcode "Run the tests and tell me what is wrong"
-uv run gcode --model anthropic/claude-sonnet-5-6 "Hello"
+export DEEPSEEK_API_KEY="your-key"
 ```
+
+This lasts until you close the terminal. To keep it, add the line to your shell's startup file, such as `~/.zshrc`. If your keys are in a `.env` file, this loads all of them: `set -a; source path/to/.env; set +a`.
+
+Check that gcode finds your models:
+
+```sh
+gcode models
+```
+
+It prints one model per line, like `deepseek/deepseek-flash`. It only reads the file. It does not contact any provider or check your key.
+
+## Use
+
+Go to the folder you want to work in, and ask for something:
+
+```sh
+gcode "What does README.md say about layers?"
+gcode "Change Hi to Hello in hello.py"
+gcode "Run the tests and tell me what is wrong"
+gcode --model deepseek/deepseek-flash "Hello"
+```
+
+gcode uses the first model in the file unless you pass `--model`.
 
 gcode works in the folder you start it from. The model picks the files to read and change, and the commands to run. It can read any file that you can. What it reads, and what the commands print, goes to your provider.
 
 **gcode does not ask before it changes a file or runs a command.** It can do anything that you can do in a terminal, also outside the folder: delete files, install programs, or send data over the network. Try it in a practice folder first, where nothing can get lost.
 
 Commands run in bash, and have no time limit unless the model sets one. Output is cut to the last 2000 lines or 50KB. The full output then stays in your temp folder, in a file called `gcode-bash-….log`.
-
-gcode uses the first model in the file unless you pass `--model`. To see the names you can pass, run:
-
-```sh
-uv run gcode models
-```
-
-It prints one model per line, like `anthropic/claude-sonnet-5-6`. It only reads the file and does not contact any provider.
 
 gcode prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model changes or which commands it runs. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
