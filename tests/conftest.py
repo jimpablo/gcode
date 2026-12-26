@@ -34,6 +34,7 @@ class Gcode:
     """Runs the real gcode command in its own project folder, with its own settings."""
 
     def __init__(self, folder: Path) -> None:
+        self.processes: list[subprocess.Popen[str]] = []
         self.settings = folder / "settings"
         self.project = folder / "project"
         self.settings.mkdir()
@@ -46,7 +47,7 @@ class Gcode:
         (self.settings / "models.json").write_text(text, encoding="utf-8")
 
     def start(self, *args: str) -> subprocess.Popen[str]:
-        return subprocess.Popen(
+        process = subprocess.Popen(
             [GCODE, *args],
             cwd=self.project,
             env=self.env,
@@ -55,6 +56,8 @@ class Gcode:
             text=True,
             encoding="utf-8",
         )
+        self.processes.append(process)
+        return process
 
     def run(self, *args: str) -> subprocess.CompletedProcess[str]:
         process = self.start(*args)
@@ -84,8 +87,12 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeServer]:
 
 
 @pytest.fixture
-def gcode(tmp_path: Path) -> Gcode:
-    return Gcode(tmp_path)
+def gcode(tmp_path: Path) -> Iterator[Gcode]:
+    gcode = Gcode(tmp_path)
+    yield gcode
+    # A failed test may leave a gcode that never ends
+    for process in gcode.processes:
+        process.kill()
 
 
 @pytest.fixture
