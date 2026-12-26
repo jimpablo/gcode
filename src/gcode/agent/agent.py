@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Sequence
 
-from gcode.agent.agent_loop import agent_loop
+from gcode.agent.agent_loop import run_agent_loop
 from gcode.agent.types import AgentEvent, AgentTool, BeforeToolCall, StreamFn
 from gcode.ai.types import Message, Model, UserMessage
 
@@ -36,7 +36,7 @@ class Agent:
             events.put_nowait(event)
 
         run = asyncio.create_task(
-            agent_loop(
+            run_agent_loop(
                 UserMessage(content=text),
                 self.messages,
                 model,
