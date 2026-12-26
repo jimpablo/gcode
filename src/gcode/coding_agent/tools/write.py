@@ -1,5 +1,6 @@
 """The write tool: puts a whole file on disk."""
 
+import asyncio
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -17,11 +18,15 @@ class WriteArguments(BaseModel):
 def create_write_tool(cwd: Path) -> ToolDefinition:
     """Make a write tool. Relative paths start at `cwd`."""
 
-    async def execute(arguments: WriteArguments, _: ToolUpdateCallback) -> str:
+    def write(arguments: WriteArguments) -> str:
         path = resolve_to_cwd(arguments.path, cwd)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(arguments.content.encode())
         return f"Successfully wrote to {arguments.path}"
+
+    async def execute(arguments: WriteArguments, _: ToolUpdateCallback) -> str:
+        # In a thread, so that Ctrl+C gets through while this is busy
+        return await asyncio.to_thread(write, arguments)
 
     return ToolDefinition(
         name="write",

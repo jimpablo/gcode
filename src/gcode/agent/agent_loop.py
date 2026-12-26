@@ -65,7 +65,7 @@ async def agent_loop(
             tools=tools,
         )
         reply = await _ask_model(model, context, stream, emit)
-        tool_results = []
+        tool_results: list[ToolResultMessage] = []
         for call in _get_tool_calls(reply):
             tool_results.append(
                 await _handle_tool_call(call, reply, tools, before_tool_call, emit)
@@ -171,9 +171,6 @@ async def _run_tool(
 ) -> str:
     """Run the tool, unless something is wrong with the call or it is blocked."""
     _raise_if_aborted()
-    # The file tools never wait, so an abort cannot get through while they are busy. Give
-    # it a chance before the next tool starts. sleep(0) is too short for that.
-    await asyncio.sleep(0.001)
     if reply.stop_reason == "length":
         # Even arguments that look fine may miss their end
         raise ValueError(

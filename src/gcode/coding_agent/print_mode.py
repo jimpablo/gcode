@@ -1,7 +1,6 @@
 """Print Mode: carry out one Run, print the final answer, and exit."""
 
 import asyncio
-import contextlib
 import os
 import signal
 import sys
@@ -13,24 +12,19 @@ async def run_print_mode(session: AgentSession, prompt: str) -> int:
     """Print the model's last reply, or what went wrong. Return the exit code."""
     stopped_by = 0
 
-    def on_signal(number: int, _: object) -> None:
+    def stop(number: int) -> None:
         nonlocal stopped_by
-        # When gcode is already stopping, Ctrl+C means: do not wait for the cleanup
+        # The second Ctrl+C means: do not wait for the cleanup
         if stopped_by and number == signal.SIGINT:
             os._exit(130)
         stopped_by = number
-        # A stuck gcode never gets to the cleanup. Then the system ends it after 5 seconds.
-        signal.alarm(5)
+        session.abort()
 
     # Ctrl+C, another program that wants gcode to end, and a closed terminal window
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         # nohup lets gcode ignore the closed window. Keep it that way.
         if signal.getsignal(number) != signal.SIG_IGN:
-            # Both are called. asyncio calls `abort` as soon as gcode has time for it, and
-            # Python calls `on_signal` right away, even when gcode is stuck. The order
-            # matters: asyncio sets a handler of its own first, and the last one stays.
-            asyncio.get_running_loop().add_signal_handler(number, session.abort)
-            signal.signal(number, on_signal)
+            asyncio.get_running_loop().add_signal_handler(number, stop, number)
 
     async for event in session.prompt(prompt):
         # Each reply replaces the one before it, so the last one stays
@@ -38,10 +32,6 @@ async def run_print_mode(session: AgentSession, prompt: str) -> int:
             reply = event.message
 
     if reply.stop_reason == "aborted":
-        # Maybe nobody can read this any more, because the window is closed. print() would
-        # try again when Python ends, and that would change the exit code.
-        with contextlib.suppress(OSError):
-            os.write(sys.stderr.fileno(), b"Stopped.\n")
         # Programs usually return this number after a signal
         return 128 + stopped_by
     if reply.stop_reason == "error":

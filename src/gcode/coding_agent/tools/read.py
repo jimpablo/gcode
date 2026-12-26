@@ -1,5 +1,6 @@
 """The read tool: shows the model what is in a file."""
 
+import asyncio
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -23,9 +24,13 @@ class ReadArguments(BaseModel):
 def create_read_tool(cwd: Path) -> ToolDefinition:
     """Make a read tool. Relative paths start at `cwd`."""
 
-    async def execute(arguments: ReadArguments, _: ToolUpdateCallback) -> str:
+    def read(arguments: ReadArguments) -> str:
         path = resolve_to_cwd(arguments.path, cwd)
         return _read_lines(path, arguments.offset, arguments.limit)
+
+    async def execute(arguments: ReadArguments, _: ToolUpdateCallback) -> str:
+        # In a thread, so that Ctrl+C gets through while this is busy
+        return await asyncio.to_thread(read, arguments)
 
     return ToolDefinition(
         name="read",

@@ -107,7 +107,7 @@ def test_signal_stops_everything_the_command_started(
 
     assert process.returncode == exit_code
     assert stdout == ""
-    assert stderr == "Stopped.\n"
+    assert stderr == ""
     assert_all_stopped(pids_file)
 
 
