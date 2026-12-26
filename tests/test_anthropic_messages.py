@@ -174,6 +174,10 @@ def test_all_tool_results_go_back_in_one_message(
 # The gcode command does not show the rest, so these tests ask the Agent
 
 
+# The first request takes about a second, and much longer on a busy computer
+TIME_LIMIT = 30
+
+
 def fake_model(server: FakeServer) -> Model:
     return Model(
         provider="fake",
@@ -205,7 +209,7 @@ def test_text_is_passed_on_while_it_arrives(server: FakeServer):
 
     async def run() -> None:
         # The server waits longer than this before it sends the rest on its own
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(TIME_LIMIT):
             async for event in Agent(stream, "", []).prompt("Hi", fake_model(server)):
                 if event.type == "message_update":
                     update = event.assistant_message_event
@@ -292,7 +296,7 @@ def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
     agent = Agent(stream, "", [])
 
     async def run_twice() -> None:
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(TIME_LIMIT):
             async for event in agent.prompt("Say hi", fake_model(server)):
                 if event.type == "message_update":
                     agent.abort()
@@ -316,7 +320,7 @@ def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
     agent = Agent(stream, "", [])
 
     async def abort_halfway() -> None:
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(TIME_LIMIT):
             async for event in agent.prompt("Go", fake_model(server)):
                 if event.type == "message_start" and event.message.role == "assistant":
                     # The message grows while the reply arrives

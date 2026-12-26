@@ -191,7 +191,7 @@ class FakeServer:
                     for piece in reply.pieces:
                         if isinstance(piece, threading.Event):
                             server.is_waiting.set()
-                            piece.wait(timeout=10)
+                            piece.wait(timeout=60)
                             server.is_waiting.clear()
                         else:
                             self.wfile.write(piece)

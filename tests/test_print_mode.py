@@ -111,7 +111,7 @@ def test_ctrl_c_stops_the_model_halfway(gcode: Gcode, server: FakeServer):
     process = gcode.start("Say hi")
     assert server.is_waiting.wait(timeout=20)
     process.send_signal(signal.SIGINT)
-    # The server goes on by itself after 10 seconds. gcode must not wait for that.
+    # The server goes on by itself after a minute. gcode must not wait for that.
     stdout, stderr = process.communicate(timeout=5)
     never_sent.set()
 
