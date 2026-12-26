@@ -2,9 +2,9 @@
 
 A minimal coding agent in Python, modeled on [pi](https://github.com/earendil-works/pi). Give it one request, and it reads, writes and edits files and runs commands to get it done.
 
-## Install
+## Getting started
 
-Install gcode with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+Install it from source with [uv](https://docs.astral.sh/uv/getting-started/installation/):
 
 ```sh
 git clone https://github.com/jimpablo/gcode.git
