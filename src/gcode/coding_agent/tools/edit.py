@@ -1,5 +1,6 @@
 """The edit tool: replaces parts of a file and leaves the rest alone."""
 
+import asyncio
 import re
 from itertools import pairwise
 from pathlib import Path
@@ -37,7 +38,7 @@ class EditArguments(BaseModel):
 def create_edit_tool(cwd: Path) -> ToolDefinition:
     """Make an edit tool. Relative paths start at `cwd`."""
 
-    async def execute(arguments: EditArguments, _: ToolUpdateCallback) -> str:
+    def edit(arguments: EditArguments) -> str:
         path = resolve_to_cwd(arguments.path, cwd)
         original = path.read_bytes().decode()
         changed = _apply_edits(original, arguments.edits)
@@ -46,6 +47,10 @@ def create_edit_tool(cwd: Path) -> ToolDefinition:
         path.write_bytes(changed.encode())
         count = len(arguments.edits)
         return f"Successfully made {count} edit(s) in {arguments.path}"
+
+    async def execute(arguments: EditArguments, _: ToolUpdateCallback) -> str:
+        # In a thread, so that Ctrl+C gets through while this is busy
+        return await asyncio.to_thread(edit, arguments)
 
     return ToolDefinition(
         name="edit",

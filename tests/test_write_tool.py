@@ -42,4 +42,4 @@ def test_says_why_it_cannot_write(gcode: Gcode, server: FakeServer):
     )
 
     assert tool_result["is_error"] is True
-    assert "Is a directory" in tool_result["content"]
+    assert tool_result["content"] == "docs is not a regular file"

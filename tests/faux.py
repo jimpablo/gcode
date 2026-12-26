@@ -109,6 +109,8 @@ class Faux:
         self.contexts.append(context)
         assert self._replies, "The model was asked once more than expected"
         reply = self._replies.popleft()
+        # A real model always takes a moment
+        await asyncio.sleep(0)
         message = AssistantMessage(
             provider=model.provider, api=model.api, model=model.id
         )
