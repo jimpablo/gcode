@@ -13,6 +13,7 @@ from gcode.ai.types import (
     AssistantMessage,
     Message,
     Model,
+    ToolCall,
     Usage,
 )
 
@@ -282,6 +283,57 @@ def test_next_run_leaves_a_failed_reply_out(server: FakeServer):
         {"role": "user", "content": "Say hi"},
         {"role": "user", "content": "Try again"},
     ]
+
+
+def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
+    never_sent = threading.Event()
+    server.say("Hel", never_sent, "lo")
+    server.say("Hello")
+    agent = Agent(stream, "", [])
+
+    async def run_twice() -> None:
+        async with asyncio.timeout(5):
+            async for event in agent.prompt("Say hi", fake_model(server)):
+                if event.type == "message_update":
+                    agent.abort()
+        async for _ in agent.prompt("Try again", fake_model(server)):
+            pass
+
+    asyncio.run(run_twice())
+    never_sent.set()
+
+    assert server.requests[1].body["messages"] == [
+        {"role": "user", "content": "Say hi"},
+        {"role": "user", "content": "Try again"},
+    ]
+
+
+def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
+    never_sent = threading.Event()
+    server.call_tools(
+        ("read", {"path": "hello.py"}), input_tokens=11, waits_before_end=never_sent
+    )
+    agent = Agent(stream, "", [])
+
+    async def abort_halfway() -> None:
+        async with asyncio.timeout(5):
+            async for event in agent.prompt("Go", fake_model(server)):
+                if event.type == "message_start" and event.message.role == "assistant":
+                    # The message grows while the reply arrives
+                    while not event.message.content:
+                        await asyncio.sleep(0.01)
+                    agent.abort()
+
+    asyncio.run(abort_halfway())
+    never_sent.set()
+
+    reply = agent.messages[-1]
+    assert isinstance(reply, AssistantMessage)
+    assert reply.stop_reason == "aborted"
+    assert reply.usage.input == 11
+    (call,) = reply.content
+    assert isinstance(call, ToolCall)
+    assert call.name == "read"
 
 
 def test_next_run_leaves_a_blank_reply_out(server: FakeServer):

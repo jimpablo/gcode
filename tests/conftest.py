@@ -1,6 +1,7 @@
 """Shared test tools: the two fake models, and a runner for the real gcode command."""
 
 import json
+import signal
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -13,6 +14,10 @@ from faux import Faux
 
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
+
+# A shell turns Ctrl+C off for a job in the background, and gcode would inherit that
+# from the tests. So turn it on again.
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def provider(server: FakeServer, *model_ids: str) -> dict[str, Any]:

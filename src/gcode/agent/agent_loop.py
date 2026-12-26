@@ -1,11 +1,11 @@
 """The loop that carries out one Run. It keeps nothing between Runs."""
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import Sequence
 
 from gcode.agent.types import (
     AgentEndEvent,
-    AgentEvent,
+    AgentEventSink,
     AgentStartEvent,
     AgentTool,
     BeforeToolCall,
@@ -39,17 +39,24 @@ async def agent_loop(
     system_prompt: str,
     tools: Sequence[AgentTool],
     before_tool_call: BeforeToolCall | None,
-) -> AsyncIterator[AgentEvent]:
+    emit: AgentEventSink,
+) -> None:
     """Answer the prompt. `history` holds the messages from earlier Runs.
 
     Every Turn asks the model once and runs the tools it wants. The Run is over
-    when the model wants no more tools. `before_tool_call` can block a tool.
+    when the model wants no more tools. `before_tool_call` can block a tool, and
+    `emit` gets every Agent Event.
+
+    To abort the Run, cancel the task of this loop. The loop then stops what it is
+    doing and still ends the Run in order. The last reply is marked as aborted, and the
+    last Agent Event is `agent_end`. When the abort stops a tool, every Tool Call still
+    gets a Tool Result, and that last reply is empty: the model is not asked again.
     """
     new_messages: list[Message] = [prompt]
-    yield AgentStartEvent()
-    yield TurnStartEvent()
-    yield MessageStartEvent(message=prompt)
-    yield MessageEndEvent(message=prompt)
+    emit(AgentStartEvent())
+    emit(TurnStartEvent())
+    emit(MessageStartEvent(message=prompt))
+    emit(MessageEndEvent(message=prompt))
 
     while True:
         context = Context(
@@ -57,39 +64,53 @@ async def agent_loop(
             messages=[*history, *new_messages],
             tools=tools,
         )
-        started = False
-        async for event in stream(model, context):
-            if event.type == "done" or event.type == "error":
-                reply = event.message
-                if not started:
-                    yield MessageStartEvent(message=reply)
-                yield MessageEndEvent(message=reply)
-            else:
-                if not started:
-                    yield MessageStartEvent(message=event.partial)
-                    started = True
-                yield MessageUpdateEvent(
-                    message=event.partial, assistant_message_event=event
-                )
-
-        tool_results: list[ToolResultMessage] = []
+        reply = await _ask_model(model, context, stream, emit)
+        tool_results = []
         for call in _get_tool_calls(reply):
-            async for event in _handle_tool_call(
-                call, reply, tools, before_tool_call, tool_results
-            ):
-                yield event
-        yield TurnEndEvent(message=reply, tool_results=tool_results)
+            tool_results.append(
+                await _handle_tool_call(call, reply, tools, before_tool_call, emit)
+            )
+        emit(TurnEndEvent(message=reply, tool_results=tool_results))
         new_messages += [reply, *tool_results]
         if not tool_results:
             break
-        yield TurnStartEvent()
+        emit(TurnStartEvent())
 
-    yield AgentEndEvent(messages=new_messages)
+    emit(AgentEndEvent(messages=new_messages))
+
+
+async def _ask_model(
+    model: Model, context: Context, stream: StreamFn, emit: AgentEventSink
+) -> AssistantMessage:
+    """Get one reply from the model, and report it while it arrives."""
+    # Stays empty when the Run is aborted before anything arrives
+    reply = AssistantMessage(provider=model.provider, api=model.api, model=model.id)
+    started = False
+    try:
+        _raise_if_aborted()
+        async for event in stream(model, context):
+            match event.type:
+                case "start":
+                    reply = event.partial
+                    emit(MessageStartEvent(message=reply))
+                    started = True
+                case "done" | "error":
+                    reply = event.message
+                case _:
+                    emit(
+                        MessageUpdateEvent(message=reply, assistant_message_event=event)
+                    )
+    except asyncio.CancelledError:
+        reply.stop_reason = "aborted"
+    if not started:
+        emit(MessageStartEvent(message=reply))
+    emit(MessageEndEvent(message=reply))
+    return reply
 
 
 def _get_tool_calls(reply: AssistantMessage) -> list[ToolCall]:
     # A failed reply may stop in the middle of a Tool Call, so none of them count
-    if reply.stop_reason == "error":
+    if reply.failed:
         return []
     return [part for part in reply.content if part.type == "toolCall"]
 
@@ -99,46 +120,46 @@ async def _handle_tool_call(
     reply: AssistantMessage,
     tools: Sequence[AgentTool],
     before_tool_call: BeforeToolCall | None,
-    tool_results: list[ToolResultMessage],
-) -> AsyncIterator[AgentEvent]:
-    """Run the tool, report what happens, and add the outcome to `tool_results`."""
-    yield ToolExecutionStartEvent(
-        tool_call_id=call.id, tool_name=call.name, args=call.arguments
+    emit: AgentEventSink,
+) -> ToolResultMessage:
+    """Run the tool, report what happens, and return the Tool Result."""
+    emit(
+        ToolExecutionStartEvent(
+            tool_call_id=call.id, tool_name=call.name, args=call.arguments
+        )
     )
 
-    # The tool runs on the side and puts its progress in a queue, so the progress
-    # can be passed on while the tool is still busy. None says that it is finished.
-    updates: asyncio.Queue[str | None] = asyncio.Queue()
-    task = asyncio.create_task(
-        _run_tool(call, reply, tools, before_tool_call, updates.put_nowait)
-    )
-    task.add_done_callback(lambda _: updates.put_nowait(None))
-    while True:
-        partial_result = await updates.get()
-        if partial_result is None:
-            break
-        yield ToolExecutionUpdateEvent(
-            tool_call_id=call.id,
-            tool_name=call.name,
-            args=call.arguments,
-            partial_result=partial_result,
+    def on_update(partial_result: str) -> None:
+        emit(
+            ToolExecutionUpdateEvent(
+                tool_call_id=call.id,
+                tool_name=call.name,
+                args=call.arguments,
+                partial_result=partial_result,
+            )
         )
 
     try:
-        result = await task
+        result = await _run_tool(call, reply, tools, before_tool_call, on_update)
         is_error = False
+    except asyncio.CancelledError:
+        # The tool has cleaned up by now, or it has not even started
+        result = "Operation aborted"
+        is_error = True
     except Exception as error:  # noqa: BLE001
         # Whatever went wrong, the model hears about it and can try something else.
         # Some errors have no message, so their name has to do.
         result = str(error) or type(error).__name__
         is_error = True
-    yield ToolExecutionEndEvent(
-        tool_call_id=call.id, tool_name=call.name, result=result, is_error=is_error
+    emit(
+        ToolExecutionEndEvent(
+            tool_call_id=call.id, tool_name=call.name, result=result, is_error=is_error
+        )
     )
     message = ToolResultMessage(tool_call_id=call.id, content=result, is_error=is_error)
-    yield MessageStartEvent(message=message)
-    yield MessageEndEvent(message=message)
-    tool_results.append(message)
+    emit(MessageStartEvent(message=message))
+    emit(MessageEndEvent(message=message))
+    return message
 
 
 async def _run_tool(
@@ -149,6 +170,10 @@ async def _run_tool(
     on_update: ToolUpdateCallback,
 ) -> str:
     """Run the tool, unless something is wrong with the call or it is blocked."""
+    _raise_if_aborted()
+    # The file tools never wait, so an abort cannot get through while they are busy. Give
+    # it a chance before the next tool starts. sleep(0) is too short for that.
+    await asyncio.sleep(0.001)
     if reply.stop_reason == "length":
         # Even arguments that look fine may miss their end
         raise ValueError(
@@ -162,9 +187,21 @@ async def _run_tool(
     arguments = tool.parameters.model_validate(call.arguments)
     if before_tool_call:
         reason = await before_tool_call(call)
+        _raise_if_aborted()
         if reason is not None:
             raise PermissionError(f"Tool {call.name} was blocked: {reason}")
     return await tool.execute(arguments, on_update)
+
+
+def _raise_if_aborted() -> None:
+    """Call this before starting something new.
+
+    An abort cancels the loop's task. That raises CancelledError only once, in what the
+    loop is doing at that moment. This raises it again for all that would come next.
+    """
+    task = asyncio.current_task()
+    if task and task.cancelling():
+        raise asyncio.CancelledError
 
 
 def _find_tool(name: str, tools: Sequence[AgentTool]) -> AgentTool:

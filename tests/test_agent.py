@@ -18,7 +18,13 @@ from gcode.agent.types import (
     ToolExecutionUpdateEvent,
     ToolUpdateCallback,
 )
-from gcode.ai.types import ToolCall, ToolResultMessage, UserMessage
+from gcode.ai.types import (
+    AssistantMessage,
+    TextContent,
+    ToolCall,
+    ToolResultMessage,
+    UserMessage,
+)
 
 
 class EchoArguments(BaseModel):
@@ -51,6 +57,23 @@ def recording_tool(texts: list[str]) -> AgentTool:
     return echo_tool(echo)
 
 
+def stuck_tool(steps: list[str]) -> AgentTool:
+    """Make a tool called "echo" that never ends. `steps` tells what it has done."""
+
+    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
+        steps.append(f"start {arguments.text}")
+        on_update("Hel")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            # A real tool needs a moment too, to stop what it has started
+            await asyncio.sleep(0.01)
+            steps.append(f"clean up {arguments.text}")
+        return arguments.text
+
+    return echo_tool(echo)
+
+
 def run(agent: Agent, text: str, faux: Faux) -> list[AgentEvent]:
     """Carry out one Run and collect its Agent Events."""
 
@@ -58,6 +81,36 @@ def run(agent: Agent, text: str, faux: Faux) -> list[AgentEvent]:
         return [event async for event in agent.prompt(text, faux.model)]
 
     return asyncio.run(collect())
+
+
+def run_and_abort(
+    agent: Agent, faux: Faux, moment: str, *, reader_is_busy: bool = False
+) -> list[AgentEvent]:
+    """Carry out one Run, and abort it when this kind of Agent Event arrives.
+
+    A busy reader does not look at the next Agent Event before the Run is over.
+    """
+
+    async def collect() -> list[AgentEvent]:
+        events = []
+        # If the abort does not work, fail instead of waiting forever
+        async with asyncio.timeout(5):
+            async for event in agent.prompt("Go", faux.model):
+                events.append(event)
+                if event.type == moment:
+                    agent.abort()
+                    while reader_is_busy and not agent.messages:
+                        await asyncio.sleep(0.01)
+        return events
+
+    return asyncio.run(collect())
+
+
+def last_reply(agent: Agent) -> AssistantMessage:
+    """Return the last message, and check that it is the model's."""
+    message = agent.messages[-1]
+    assert message.role == "assistant"
+    return message
 
 
 def describe(event: AgentEvent) -> str:
@@ -116,6 +169,13 @@ def test_run_ends_with_agent_end_when_the_model_fails(faux: Faux):
         "turn_end",
         "agent_end",
     ]
+
+
+def test_error_in_the_loop_reaches_the_reader(faux: Faux):
+    # No reply is lined up, so the made-up model raises an error. A real one never does
+    # that, but a bug in the loop must not go unnoticed.
+    with pytest.raises(AssertionError, match="asked once more than expected"):
+        run(Agent(faux.stream, "", []), "Say hi", faux)
 
 
 def test_run_with_a_tool_reports_agent_events_in_order(faux: Faux):
@@ -391,3 +451,206 @@ def test_second_run_sees_the_first_one(faux: Faux):
         *last_event.messages,
         UserMessage(content="Once more"),
     ]
+
+
+@pytest.mark.parametrize("reader_is_busy", [False, True])
+def test_abort_stops_the_model_halfway(faux: Faux, reader_is_busy: bool):
+    faux.get_stuck("Hel", ("echo", {"text": "Hello"}))
+    agent = Agent(faux.stream, "", [echo_tool(say_it_back)])
+
+    events = run_and_abort(agent, faux, "message_update", reader_is_busy=reader_is_busy)
+
+    # The tool does not run: the model may not have finished asking for it
+    assert [describe(event) for event in events] == [
+        "agent_start",
+        "turn_start",
+        "message_start user",
+        "message_end user",
+        "message_start assistant",
+        "message_update text_delta",
+        "message_end assistant",
+        "turn_end",
+        "agent_end",
+    ]
+    reply = last_reply(agent)
+    assert reply.stop_reason == "aborted"
+    assert reply.content[0] == TextContent(text="Hel")
+
+
+@pytest.mark.parametrize("reader_is_busy", [False, True])
+def test_abort_stops_the_tool_and_all_that_should_follow(
+    faux: Faux, reader_is_busy: bool
+):
+    steps = []
+    faux.call_tools(("echo", {"text": "first"}), ("echo", {"text": "second"}))
+    agent = Agent(faux.stream, "", [stuck_tool(steps)])
+
+    events = run_and_abort(
+        agent, faux, "tool_execution_update", reader_is_busy=reader_is_busy
+    )
+
+    # The second tool never starts, and the model is not asked again
+    assert steps == ["start first", "clean up first"]
+    assert [describe(event) for event in events[6:]] == [
+        "tool_execution_start",
+        "tool_execution_update",
+        "tool_execution_end",
+        "message_start toolResult",
+        "message_end toolResult",
+        "tool_execution_start",
+        "tool_execution_end",
+        "message_start toolResult",
+        "message_end toolResult",
+        "turn_end",
+        "turn_start",
+        "message_start assistant",
+        "message_end assistant",
+        "turn_end",
+        "agent_end",
+    ]
+    assert agent.messages[2:4] == [
+        ToolResultMessage(
+            tool_call_id="call_1", content="Operation aborted", is_error=True
+        ),
+        ToolResultMessage(
+            tool_call_id="call_2", content="Operation aborted", is_error=True
+        ),
+    ]
+    # The reply that asked for the tools was complete. An empty one records the abort.
+    reply = last_reply(agent)
+    assert reply.stop_reason == "aborted"
+    assert reply.content == []
+
+
+def test_next_run_goes_on_after_an_abort(faux: Faux):
+    faux.call_tools(("echo", {"text": "Hello"}))
+    faux.say("Welcome back")
+    agent = Agent(faux.stream, "", [stuck_tool([])])
+
+    run_and_abort(agent, faux, "tool_execution_update")
+    aborted_run = list(agent.messages)
+    run(agent, "Go on", faux)
+
+    assert faux.contexts[1].messages == [*aborted_run, UserMessage(content="Go on")]
+    assert last_reply(agent).stop_reason == "stop"
+
+
+def test_second_abort_does_not_interrupt_the_cleanup(faux: Faux):
+    steps = []
+    faux.call_tools(("echo", {"text": "first"}))
+    agent = Agent(faux.stream, "", [stuck_tool(steps)])
+
+    async def abort_twice() -> None:
+        async for event in agent.prompt("Go", faux.model):
+            if event.type == "tool_execution_update":
+                agent.abort()
+                # Now the cleanup begins, and it takes longer than this
+                await asyncio.sleep(0)
+                agent.abort()
+
+    asyncio.run(abort_twice())
+
+    assert steps == ["start first", "clean up first"]
+
+
+def test_abort_counts_when_the_tool_times_out_in_the_same_moment(faux: Faux):
+    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
+        # The time is up at once, so asyncio does both before the tool can go on
+        async with asyncio.timeout(0):
+            asyncio.get_running_loop().call_soon(agent.abort)
+            await asyncio.Event().wait()
+        return arguments.text
+
+    faux.call_tools(("echo", {"text": "Hello"}))
+    agent = Agent(faux.stream, "", [echo_tool(echo)])
+
+    run(agent, "Go", faux)
+
+    assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_abort_can_come_from_inside_a_tool(faux: Faux):
+    texts = []
+
+    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
+        texts.append(arguments.text)
+        agent.abort()
+        return arguments.text
+
+    faux.call_tools(("echo", {"text": "first"}), ("echo", {"text": "second"}))
+    agent = Agent(faux.stream, "", [echo_tool(echo)])
+
+    events = run(agent, "Go", faux)
+
+    assert texts == ["first"]
+    assert_complete(events)
+    assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_abort_can_come_from_inside_before_tool_call(faux: Faux):
+    texts = []
+
+    async def before_tool_call(call: ToolCall) -> str | None:
+        agent.abort()
+        return None
+
+    faux.call_tools(("echo", {"text": "Hello"}))
+    agent = Agent(faux.stream, "", [recording_tool(texts)], before_tool_call)
+
+    events = run(agent, "Go", faux)
+
+    assert texts == []
+    assert_complete(events)
+    assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_run_stops_when_its_reader_leaves(faux: Faux):
+    steps = []
+    faux.call_tools(("echo", {"text": "first"}))
+    agent = Agent(faux.stream, "", [stuck_tool(steps)])
+
+    async def leave_halfway() -> list[str]:
+        async def read() -> None:
+            async for _ in agent.prompt("Go", faux.model):
+                pass
+
+        reader = asyncio.create_task(read())
+        while not steps:
+            await asyncio.sleep(0)
+        reader.cancel()
+        await asyncio.wait([reader])
+        # Look now: asyncio.run stops everything at its end anyway
+        return list(steps)
+
+    assert asyncio.run(leave_halfway()) == ["start first", "clean up first"]
+
+
+def test_abort_in_the_moment_the_run_starts(faux: Faux):
+    faux.get_stuck("Hel")
+    agent = Agent(faux.stream, "", [])
+
+    async def abort_at_once() -> list[AgentEvent]:
+        async def read() -> list[AgentEvent]:
+            return [event async for event in agent.prompt("Go", faux.model)]
+
+        reader = asyncio.create_task(read())
+        # Just enough time for the reader to ask for the first Agent Event
+        await asyncio.sleep(0)
+        agent.abort()
+        return await reader
+
+    events = asyncio.run(abort_at_once())
+
+    assert_complete(events)
+    assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_abort_without_a_run_does_nothing(faux: Faux):
+    faux.say("Hello")
+    agent = Agent(faux.stream, "", [])
+
+    agent.abort()
+    run(agent, "Say hi", faux)
+    agent.abort()
+
+    assert last_reply(agent).stop_reason == "stop"

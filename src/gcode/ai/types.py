@@ -80,6 +80,11 @@ class AssistantMessage(BaseModel):
     stop_reason: StopReason | None = None
     error_message: str | None = None
 
+    @property
+    def failed(self) -> bool:
+        """True after an error or an abort, but not when the reply only got too long."""
+        return self.stop_reason in ("error", "aborted")
+
 
 class ToolResultMessage(BaseModel):
     """What came out of a Tool Call, good or bad."""
@@ -109,6 +114,13 @@ class Context(BaseModel):
     messages: list[Message]
     # Not a list, so that the type checker also accepts a list of some kind of Tool
     tools: Sequence[Tool]
+
+
+class StartEvent(BaseModel):
+    """The reply begins. `partial` is still empty, and it keeps growing."""
+
+    type: Literal["start"] = "start"
+    partial: AssistantMessage
 
 
 class TextDeltaEvent(BaseModel):
@@ -141,5 +153,8 @@ class ErrorEvent(BaseModel):
     message: AssistantMessage
 
 
-# Every reply ends with exactly one DoneEvent or ErrorEvent
-AssistantMessageEvent = TextDeltaEvent | ThinkingDeltaEvent | DoneEvent | ErrorEvent
+# A reply begins with a StartEvent, unless the request already fails. Every reply ends
+# with exactly one DoneEvent or ErrorEvent.
+AssistantMessageEvent = (
+    StartEvent | TextDeltaEvent | ThinkingDeltaEvent | DoneEvent | ErrorEvent
+)

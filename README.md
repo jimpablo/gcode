@@ -62,6 +62,8 @@ It prints one model per line, like `anthropic/claude-sonnet-5-6`. It only reads 
 
 gcode prints only the final answer, when the run is over. Until then the screen stays empty, and it does not show which files the model changes or which commands it runs. Errors go to stderr. The exit code is 0 when the run ends normally and 1 when something goes wrong.
 
+Press Ctrl+C to stop gcode. It then also stops the command that is running, with the programs the command has started. Press Ctrl+C again to exit without waiting for that. The exit code is 130 after Ctrl+C, 143 when another program ends gcode (SIGTERM), and 129 when the terminal window is closed (SIGHUP).
+
 ## Develop
 
 Run every check with one command:

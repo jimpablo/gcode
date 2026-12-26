@@ -27,3 +27,7 @@ class AgentSession:
 
     def prompt(self, text: str) -> AsyncIterator[AgentEvent]:
         return self._agent.prompt(text, self.model)
+
+    def abort(self) -> None:
+        """Stop the current Run, if there is one."""
+        self._agent.abort()

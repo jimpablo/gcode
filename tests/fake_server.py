@@ -5,6 +5,7 @@ request uses one of them. The replies must be used up exactly: one request too
 many, or one reply left over, fails the test.
 """
 
+import contextlib
 import json
 import threading
 from collections import deque
@@ -29,7 +30,8 @@ class Reply:
 
     status: int
     content_type: str
-    # An Event makes the server wait there until the test sets it
+    # An Event makes the server wait there until the test sets it. While it waits,
+    # `FakeServer.is_waiting` is set.
     pieces: list[bytes | threading.Event]
 
 
@@ -44,6 +46,7 @@ class Block:
 class FakeServer:
     def __init__(self) -> None:
         self.requests: list[Request] = []
+        self.is_waiting = threading.Event()
         self._replies: deque[Reply] = deque()
         self._extra_requests = 0
         self._tool_calls = 0
@@ -82,6 +85,7 @@ class FakeServer:
         omits_final_usage: bool = False,
         overlapping_tool_calls: bool = False,
         cut_off: bool = False,
+        waits_before_end: threading.Event | None = None,
     ) -> None:
         """Line up an answer. Each string is sent on its own, like a real model does.
 
@@ -99,6 +103,8 @@ class FakeServer:
         - `overlapping_tool_calls`: the next Tool Call starts before the last one has
           stopped.
         - `cut_off`: the connection closes before the answer is finished.
+
+        With `waits_before_end`, the server waits for this Event after the last part.
         """
         if stop_reason is None:
             stop_reason = "tool_use" if tool_calls else "end_turn"
@@ -139,6 +145,8 @@ class FakeServer:
             _sse("message_start", message=message),
             *_format_blocks(blocks, overlapping_tool_calls),
         ]
+        if waits_before_end:
+            pieces.append(waits_before_end)
         if cut_off:
             pieces.pop()
         else:
@@ -178,11 +186,15 @@ class FakeServer:
                 self.send_response(reply.status)
                 self.send_header("Content-Type", reply.content_type)
                 self.end_headers()
-                for piece in reply.pieces:
-                    if isinstance(piece, threading.Event):
-                        piece.wait(timeout=10)
-                    else:
-                        self.wfile.write(piece)
+                # gcode hangs up halfway when it is stopped
+                with contextlib.suppress(ConnectionError):
+                    for piece in reply.pieces:
+                        if isinstance(piece, threading.Event):
+                            server.is_waiting.set()
+                            piece.wait(timeout=10)
+                            server.is_waiting.clear()
+                        else:
+                            self.wfile.write(piece)
 
             def log_message(self, format: str, *args: Any) -> None:
                 """Keep the test output clean."""
