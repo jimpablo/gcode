@@ -31,7 +31,7 @@ from gcode.ai.types import (
 )
 
 
-async def agent_loop(
+async def run_agent_loop(
     prompt: UserMessage,
     history: list[Message],
     model: Model,
