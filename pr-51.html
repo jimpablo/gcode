@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR #51：给 Session 加上时间、重试和 git</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #16213a; --ink2: #4d5b77; --ink3: #66738d; --bg: #eef1f6; --card: #fff; --line: #c9d1df; --soft: #e6eaf1;
+  --c: #167a4b; --a: #2b59d9; --i: #8438b5; --v: #6a5a45; --new: #c23f1b;
+  --mono: "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); display: flex; flex-direction: column; overflow-x: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; }
+:focus-visible { outline: 3px solid var(--a); outline-offset: 2px; }
+.c { --k: var(--c); } .a { --k: var(--a); } .i { --k: var(--i); } .v { --k: var(--v); }
+header { display: flex; align-items: center; gap: 22px; padding: 10px 38px; }
+nav { display: flex; gap: 4px; }
+nav button { padding: 5px 13px; border-radius: 999px; font-size: 14px; color: var(--ink2); }
+nav button[aria-current] { background: var(--ink); color: #fff; }
+header > span { margin-left: auto; font-size: 13px; color: var(--ink3); }
+main { flex: 1; width: 1436px; max-width: 100%; margin: 0 auto; }
+h1 { font-size: 27px; line-height: 1.35; font-weight: 600; }
+.say { font-size: 18px; color: var(--ink2); min-height: 56px; max-width: 74em; }
+.stage { position: relative; width: 1436px; height: 540px; transform-origin: 0 0; margin-top: 4px; }
+footer { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 4px 32px 12px; }
+footer button { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 7px 20px; }
+footer #next { background: var(--ink); border-color: var(--ink); color: #fff; }
+footer button:disabled { opacity: .35; cursor: default; }
+footer span { min-width: 150px; text-align: center; font-size: 14px; color: var(--ink2); }
+
+/* the map: the same in steps 2 to 5 */
+.band { position: absolute; top: 0; height: 172px; border-radius: 14px; background: color-mix(in srgb, var(--k) 9%, var(--bg)); }
+.band > b { position: absolute; left: 16px; top: 8px; font-size: 15px; color: var(--k); }
+.box { position: absolute; top: 42px; height: 114px; background: var(--card); border: 2px solid var(--k); border-radius: 12px; padding: 9px 14px; opacity: .5; }
+.box.on { opacity: 1; } .box.hot { box-shadow: 0 0 0 4px #e2522b38, 0 6px 18px #16213a26; }
+.box b { display: block; font: 600 15px/1.35 var(--mono); } .box span { display: block; font-size: 14.5px; color: var(--ink2); margin-top: 3px; }
+.box em { display: block; font-style: normal; font-weight: 600; font-size: 15px; color: var(--new); margin-top: 3px; }
+.num { position: absolute; right: -10px; top: -14px; width: 32px; height: 32px; border-radius: 50%; background: var(--new); color: #fff; font: 600 17px/32px var(--sans); text-align: center; }
+svg.wires { position: absolute; inset: 0; width: 1436px; height: 172px; overflow: visible; pointer-events: none; }
+svg.wires path { fill: none; stroke: #8794ad; stroke-width: 2.5; }
+.panel { position: absolute; left: 0; right: 0; top: 196px; height: 344px; }
+
+.card { background: var(--card); border-radius: 14px; padding: 18px 24px; }
+.card h2 { font-size: 20px; line-height: 1.4; } .card p { font-size: 16.5px; margin-top: 8px; } .card p > small { display: block; font-size: 14px; color: var(--ink3); }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; } .three .card { border-top: 5px solid var(--k); display: flex; flex-direction: column; align-items: stretch; }
+.three .more { margin-top: auto; color: var(--k); font-weight: 600; font-size: 15px; }
+code { font: 600 .9em var(--mono); }
+
+/* step 1 */
+table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--card); border-radius: 14px; overflow: hidden; }
+th { text-align: left; font-size: 16px; padding: 14px 26px; color: var(--ink2); border-bottom: 2px solid var(--line); }
+td { padding: 24px 26px; border-top: 1px solid var(--soft); font-size: 18px; vertical-align: top; } tr:first-child td { border-top: 0; }
+td:first-child { width: 370px; font-size: 20px; font-weight: 600; } td.old { width: 430px; color: var(--ink2); } td.now { background: #fff7f3; } td small { display: block; font-size: 14.5px; color: var(--ink3); margin-top: 2px; }
+.foot { margin-top: 18px; font-size: 16px; color: var(--ink2); }
+
+/* step 3 */
+.tabs { display: flex; gap: 8px; } .tabs button { background: var(--card); border: 1.5px solid var(--line); border-radius: 999px; padding: 5px 18px; font-size: 16px; } .tabs button[aria-pressed=true] { background: var(--i); border-color: var(--i); color: #fff; }
+.road { position: absolute; left: 0; top: 48px; width: 890px; height: 146px; background: var(--card); border-radius: 14px; padding: 26px 22px; display: flex; align-items: flex-start; }
+.stop { flex: 1; position: relative; text-align: center; font-size: 15.5px; line-height: 1.4; padding: 0 4px; } .stop i { display: block; width: 30px; height: 30px; margin: 0 auto 9px; border-radius: 50%; background: #fff; border: 3px solid var(--i); font: 600 15px/24px var(--sans); position: relative; z-index: 1; }
+.stop:not(:last-child)::after { content: ""; position: absolute; left: 50%; right: -50%; top: 14px; border-top: 3px solid var(--line); } .stop.bad i { border-color: var(--new); color: var(--new); } .stop.go i { background: var(--i); }
+.stop small { display: block; color: var(--ink3); font-size: 14px; }
+.how { position: absolute; left: 0; top: 210px; width: 890px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } .how .card { padding: 13px 20px 14px; height: 134px; } .how h2 { font-size: 17px; } .how p { font-size: 15.5px; margin-top: 4px; }
+.rec { position: absolute; right: 0; top: 0; width: 526px; height: 344px; background: var(--card); border-radius: 14px; overflow: hidden; }
+.rec div { display: grid; grid-template-columns: 1fr 108px 158px; align-items: center; height: 46px; padding: 0 20px; border-top: 1px solid var(--soft); font-size: 15.5px; } .rec div:first-child { border: 0; font-size: 14.5px; font-weight: 600; color: var(--ink2); height: 44px; }
+.rec b { font: 600 15.5px var(--mono); color: var(--ink); } .rec s { text-decoration: none; color: var(--ink3); font-size: 14.5px; } .rec .plus { background: #fff7f3; } .rec b.nil { color: var(--ink3); }
+
+/* step 4 */
+.node { position: absolute; background: var(--card); border: 2px solid var(--a); border-radius: 12px; padding: 10px 16px; font-size: 15.5px; line-height: 1.45; } .node h2 { font-size: 17.5px; } .node.hot { background: #fff7f3; border-color: var(--new); } .node.off { border-color: var(--line); } .node code { font-size: 14.5px; }
+.yn { position: absolute; font-weight: 600; font-size: 15.5px; color: var(--ink2); background: var(--bg); padding: 0 8px; }
+.panel > svg { position: absolute; inset: 0; width: 1436px; height: 344px; pointer-events: none; } .panel > svg path { fill: none; stroke: #8794ad; stroke-width: 2.5; }
+
+/* step 5 */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; height: 288px; } .two .card { border-top: 5px solid var(--c); }
+dl { display: grid; grid-template-columns: 250px 1fr; gap: 8px 14px; margin-top: 12px; font-size: 16.5px; } dt { color: var(--ink2); } dd { margin: 0; font: 600 16.5px var(--mono); }
+.pit { margin-top: 12px !important; border-left: 4px solid var(--new); padding-left: 12px; font-size: 15.5px !important; }
+.cost { margin-top: 16px; font-size: 16.5px; color: var(--ink2); }
+
+/* step 6 */
+.chart { position: absolute; inset: 0 0 74px; background: var(--card); border-radius: 14px; padding: 16px 26px; }
+.legend { display: flex; gap: 24px; align-items: center; font-size: 15px; color: var(--ink2); height: 30px; } .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 7px; vertical-align: -2px; } .legend button { margin-left: auto; border: 1px solid var(--line); border-radius: 8px; padding: 2px 14px; }
+.plot { position: absolute; left: 26px; right: 26px; top: 56px; bottom: 40px; }
+.grid { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--soft); } .grid span { position: absolute; top: 100%; left: 0; transform: translate(-50%, 6px); font-size: 14px; color: var(--ink3); white-space: nowrap; }
+.lane { position: absolute; left: 0; right: 0; height: 48px; border-radius: 8px; } .lane:hover, .lane:focus-visible { background: #f3f5fa; outline: 0; }
+.lane > span { position: absolute; left: 6px; top: 12px; width: 330px; font-size: 15.5px; white-space: nowrap; }
+.bar { position: absolute; top: 14px; height: 20px; } .bar.end { border-radius: 0 4px 4px 0; } .lane > em { position: absolute; top: 11px; font-style: normal; font-size: 15.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tip { position: absolute; z-index: 5; background: var(--ink); color: #fff; border-radius: 9px; padding: 8px 14px; font-size: 14.5px; line-height: 1.5; pointer-events: none; white-space: nowrap; }
+.end1 { position: absolute; left: 0; right: 0; bottom: 0; height: 58px; background: var(--ink); color: #fff; border-radius: 14px; font-size: 18px; line-height: 58px; text-align: center; }
+.chart table th { font-size: 14.5px; padding: 6px 14px; } .chart table td { font-size: 15.5px; font-weight: 400; padding: 8px 14px; width: auto; } td.n, th.n { text-align: right !important; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header><nav aria-label="步骤"></nav><span>运行结果都是真跑出来的</span></header>
+<main><h1 aria-live="polite"></h1><p class="say"></p><div class="stage"></div></main>
+<footer><button id="prev">← 上一步</button><span id="where"></span><button id="next">下一步 →</button></footer>
+<script id="data" type="application/json">{"steps": [{"kind": "model", "name": "模型：决定用 bash", "at": 0, "ms": 500, "first": 337, "what": "它决定用 bash。"}, {"kind": "tool", "name": "bash：看文件", "at": 501, "ms": 34, "what": "看看文件夹和两个文件。"}, {"kind": "model", "name": "模型：决定用 edit", "at": 536, "ms": 556, "first": 435, "what": "它决定用 edit。"}, {"kind": "tool", "name": "edit：改 shop.py", "at": 1093, "ms": 1, "what": "把减号改成加号。"}, {"kind": "model", "name": "模型：决定用 bash", "at": 1094, "ms": 698, "first": 695, "what": "它决定用 bash。"}, {"kind": "tool", "name": "bash：python3 test_shop.py", "at": 1794, "ms": 2101, "what": "测试里有一句 time.sleep(2)。"}, {"kind": "model", "name": "模型：写最后的回答", "at": 3895, "ms": 469, "first": 349, "what": "它写出最后的回答。"}], "total": 4364, "git": {"commit": "e2ef2a31314560bf5ff9b2326c0c575028d60670", "branch": "main", "dirty": false}, "gcode": "50333c44a5072501743447f7f856eb8f6dd88e0b", "normal": {"started_at": "2026-12-27T03:36:42.742-08:00", "duration_ms": 500, "time_to_first_token_ms": 337, "retries": 0, "response_model": "deepseek-flash", "stop_reason": "toolUse"}, "allfail": {"started_at": "2026-12-27T19:44:06.761+08:00", "duration_ms": 35, "time_to_first_token_ms": null, "retries": 2, "response_model": null, "stop_reason": "error"}, "stopped": {"started_at": "2026-12-27T19:44:07.580+08:00", "duration_ms": 1593, "time_to_first_token_ms": null, "retries": 1, "response_model": null, "stop_reason": "aborted"}, "ran": {"started_at": "2026-12-27T03:36:44.536-08:00", "duration_ms": 2101}, "norun": {"content": "Tool guess not found"}}</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent), $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const sum = kind => D.steps.filter(s => s.kind === kind).reduce((n, s) => n + s.ms, 0), sec = ms => (ms / 1000).toFixed(1) + " 秒";
+const MODEL = sec(sum("model")), TOOL = sec(sum("tool")), TOTAL = sec(D.total);
+
+// ---------- the map ----------
+const BOX = [
+  ["c", 18, 224, "SessionManager", "管存档", "＋ 问 git 是哪份代码", 3], ["c", 278, 206, "AgentSession", "枢纽，这次没改", "", 0],
+  ["a", 552, 262, "run_agent_loop", "问模型、跑工具", "＋ 给工具计时", 2], ["i", 878, 262, "stream", "和模型说话", "＋ 给回复计时，数重试", 1], ["v", 1206, 214, "模型", "比如 DeepSeek", "", 0]];
+function map(hot) {
+  return [["c", 0, 502, "Coding Agent 层"], ["a", 534, 298, "Agent 层"], ["i", 860, 298, "AI 层"], ["v", 1190, 246, "供应商"]].map(([k, x, w, t]) => `<div class="band ${k}" style="left:${x}px;width:${w}px"><b>${t}</b></div>`).join("")
+    + `<svg class="wires" aria-hidden="true"><path d="M242 99 H278 M484 99 H552 M814 99 H878 M1140 99 H1206"/></svg>`
+    + BOX.map(([k, x, w, name, job, add, n]) => `<div class="box ${k} ${!hot || hot === n ? "on" : ""} ${n && hot === n ? "hot" : ""}" style="left:${x}px;width:${w}px"><b>${name}</b><span>${job}</span>${add ? `<em>${add}</em><div class="num">${n}</div>` : ""}</div>`).join("");
+}
+
+// ---------- step 3 ----------
+const N = v => v === null ? `<b class="nil">null</b>` : `<b>${esc(v)}</b>`;
+const CASES = [
+  { name: "正常", r: D.normal, road: [["go", "", "按下秒表", ""], ["", "", "发请求", ""], ["", "…", "第一个 token", D.normal.time_to_first_token_ms + " ms"], ["go", "", "说完，看表", D.normal.duration_ms + " ms"]] },
+  { name: "3 次都失败", r: D.allfail, road: [["go", "", "按下秒表", ""], ["bad", "✕", "发请求", "服务器太忙"], ["bad", "✕", "重试 1", "太忙"], ["bad", "✕", "重试 2", "太忙"], ["go", "", "放弃，看表", D.allfail.duration_ms + " ms"]] },
+  { name: "重试途中按 Ctrl+C", r: D.stopped, road: [["go", "", "按下秒表", ""], ["bad", "✕", "发请求", "服务器太忙"], ["", "…", "重试 1", "还在等"], ["bad", "■", "你按了 Ctrl+C", ""], ["go", "", "停下，看表", D.stopped.duration_ms + " ms"]] }];
+let kase = 0;
+function reply() {
+  const { r, road } = CASES[kase], WHY = { stop: "说完了", toolUse: "要用工具", error: "出错了", aborted: "被叫停" };
+  const row = (t, v) => `<div class="plus"><span>${t}</span><s>没有记</s>${N(v)}</div>`, ms = v => v === null ? null : v + " ms";
+  return map(1) + `<div class="panel"><div class="tabs">${CASES.map((c, k) => `<button data-case="${k}" aria-pressed="${k === kase}">${c.name}</button>`).join("")}</div>
+    <div class="road">${road.map(([k, m, t, s]) => `<div class="stop ${k}"><i>${m}</i>${t}<small>${s}</small></div>`).join("")}</div>
+    <div class="how"><div class="card"><h2>怎么数重试？</h2><p>Anthropic 的库会自己悄悄重试。它每次发请求前，会先叫一下我们给的小函数，说这是第几次重试，记下来就行。</p></div>
+    <div class="card"><h2>按了 Ctrl+C 为什么也记得住？</h2><p>AI 层一开始就把这条回复交给 Agent 层。两层拿着同一条，所以停在哪里，就记到哪里。</p></div></div>
+    <div class="rec"><div><span>这条回复，文件里记了</span><span>以前</span><span>现在</span></div><div><span>怎么结束的</span><b style="font:15px var(--sans)">${WHY[r.stop_reason]}</b><b style="font:15px var(--sans)">${WHY[r.stop_reason]}</b></div>
+    ${row("几点开始", r.started_at.slice(11, 23))}${row("一共用时", ms(r.duration_ms))}${row("多久才出第一个 token", ms(r.time_to_first_token_ms))}${row("重试了几次", r.retries)}${row("真正回答的模型", r.response_model)}</div></div>`;
+}
+
+// ---------- step 6 ----------
+let asTable = false;
+const LEFT = 350, WIDTH = 940, x = ms => LEFT + ms / 4500 * WIDTH, PALE = "#cfaee5";
+function chart() {
+  const body = asTable
+    ? `<table style="margin-top:8px"><tr><th>步骤</th><th class="n">从第几毫秒开始</th><th class="n">多久出第一个 token</th><th class="n">用时</th></tr>${D.steps.map(s => `<tr><td>${esc(s.name)}</td><td class="n">${s.at}</td><td class="n">${s.first === undefined ? "–" : s.first + " ms"}</td><td class="n">${s.ms} ms</td></tr>`).join("")}</table>`
+    : `<div class="plot">${[0, 1, 2, 3, 4].map(t => `<div class="grid" style="left:${x(t * 1000)}px"><span>${t} 秒</span></div>`).join("")}${D.steps.map((s, k) => {
+        const w = s.ms / 4500 * WIDTH, f = s.first === undefined ? 0 : s.first / 4500 * WIDTH;
+        const bars = s.kind === "model" ? `<div class="bar" style="left:${x(s.at)}px;width:${f - 1}px;background:${PALE}"></div>${w - f > 1 ? `<div class="bar end" style="left:${x(s.at) + f + 1}px;width:${w - f - 1}px;background:var(--i)"></div>` : ""}` : `<div class="bar end" style="left:${x(s.at)}px;width:${Math.max(3, w)}px;background:var(--c)"></div>`;
+        return `<div class="lane" tabindex="0" data-k="${k}" style="top:${k * 48}px"><span>${esc(s.name)}</span>${bars}<em style="left:${x(s.at) + Math.max(3, w) + 9}px">${s.ms} ms</em></div>`; }).join("")}</div>`;
+  return `<div class="chart"><div class="legend"><span><i style="background:${PALE}"></i>模型：等第一个 token</span><span><i style="background:var(--i)"></i>模型：正在写</span><span><i style="background:var(--c)"></i>跑工具</span><button id="flip">${asTable ? "看图" : "看表格"}</button></div>${body}</div>
+    <div class="end1">记住一句就够：框架没变。以后任务慢了、失败了，打开 Session 就能查原因。</div>`;
+}
+function tips() {
+  document.querySelectorAll(".lane").forEach(l => {
+    const s = D.steps[l.dataset.k], hide = () => document.querySelectorAll(".tip").forEach(t => t.remove());
+    const show = () => { hide(); const t = document.createElement("div"); t.className = "tip"; t.style.top = (56 + l.dataset.k * 48 + 5) + "px";
+      // On its own row, where the row is empty: right of a short bar, or left of a late one
+      if (s.at + s.ms < 2500) t.style.left = x(s.at + s.ms) + 110 + "px"; else t.style.right = 1436 - x(s.at) - 14 + "px";
+      t.textContent = s.kind === "model" ? `等第一个 token ${s.first} ms，写了 ${s.ms - s.first} ms。${s.what}` : `跑了 ${s.ms} ms。${s.what}`; $(".chart").append(t); };
+    l.onmouseenter = l.onfocus = show; l.onmouseleave = l.onblur = hide;
+  });
+}
+
+// ---------- the story ----------
+const card = (k, n, go, t, how, what, file) => `<button class="card ${k}" data-go="${go}"><h2>${n} ${t}</h2><p><small>用什么办法</small>${how}</p><p><small>记下什么</small>${what}</p><p><small>新文件</small>${file}</p><span class="more">看怎么做到的 →</span></button>`;
+const STORY = [
+  { nav: "以前的问题", t: "以前的 Session：知道做了什么，答不上这三个问题", say: "Session 就是 gcode 存对话的那个文件。任务慢了或失败了，回头去查原因时，会先问这些。", html: () => `<table><tr><th>想知道</th><th>以前的文件里</th><th>现在的文件里</th></tr>
+    <tr><td>慢的是模型，还是工具？</td><td class="old">每行只有“写下来的时刻”，要自己一行行去减</td><td class="now">每一步都写着用时<small>这次运行：模型 ${MODEL}，工具 ${TOOL}</small></td></tr>
+    <tr><td>请求悄悄重试过几次？</td><td class="old">没有记</td><td class="now">每条回复都写着<small>这次运行：都是 0 次</small></td></tr>
+    <tr><td>当时是哪一份代码？</td><td class="old">只有 gcode 的版本号，一直是 0.1.0</td><td class="now">项目和 gcode 各自的 commit<small>这次运行：项目在 ${D.git.commit.slice(0, 7)}，gcode 在 ${D.gcode.slice(0, 7)}</small></td></tr></table>
+    <p class="foot">“这次运行”是一次真实的运行：让 DeepSeek 改好 <code>shop.py</code> 里的 <code>add</code>，再跑一遍测试。最后一步会看到它的完整时间。</p>` },
+  { nav: "改在哪里", t: "整体框架没变，只在三个地方加了记录", say: "还是老样子：问模型 → 跑工具 → 再问模型。带号码的是这次加了东西的地方，记下来的都写进同一个 Session 文件。", html: () => map(0) + `<div class="panel three">
+    ${card("i", "①", 2, "给模型的回复计时", "一个秒表，再数一数重试", "几点开始、用了多久、多久出第一个 token、重试几次、哪个模型答的", "<code>ai/stopwatch.py</code>，就是那个秒表")}
+    ${card("a", "②", 3, "给工具计时", "先检查能不能跑，能跑才按秒表", "哪个工具、几点开始、用了多久", "没有，和 ① 用同一种秒表")}
+    ${card("c", "③", 4, "记下是哪份代码", "Run 一开始，问一下 git", "项目的 commit、分支、有没有没提交的改动，还有 gcode 自己的 commit", "<code>coding_agent/git_info.py</code>")}</div>` },
+  { nav: "① 回复", t: "① AI 层：发请求前按下秒表，结束时看表", say: "token 是模型吐出来的一小块字：第一个来之前是在等，来之后是在写。点一点下面三种情况，看右边各记下了什么。null 就是“没有”。后两种是让一个假的模型服务器故意出错，试出来的。", html: reply },
+  { nav: "② 工具", t: "② Agent 层：真的跑起来了，才按秒表", say: "以前“检查”和“跑”写在同一个函数里，现在拆成两步。这样记下的就是工具自己花的时间，也看得出它到底跑没跑。", html: () => map(2) + `<div class="panel"><svg aria-hidden="true"><path d="M262 172 H318 M618 172 H650 V82 H690 M618 172 H650 V266 H690 M880 82 H912 M1112 82 H1144"/></svg>
+    <div class="node" style="left:0;top:118px;width:262px;height:108px"><h2>模型要用一个工具</h2>比如 bash：<br><code>python3 test_shop.py</code></div>
+    <div class="node" style="left:318px;top:92px;width:300px;height:160px"><h2>先检查</h2>有这个工具吗？<br>参数写对了吗？<br>有没有被拦下、被叫停？</div>
+    <span class="yn" style="left:632px;top:38px">能跑</span><span class="yn" style="left:632px;top:284px">不能跑</span>
+    <div class="node hot" style="left:690px;top:28px;width:190px;height:108px"><h2>按下秒表</h2>这次新加的</div><div class="node" style="left:912px;top:28px;width:200px;height:108px"><h2>跑工具</h2>成功、失败、中途被停，都算跑过</div>
+    <div class="node hot" style="left:1144px;top:28px;width:292px;height:108px"><h2>看表，写进工具结果</h2><code>started_at&nbsp; ${D.ran.started_at.slice(11, 23)}<br>duration_ms ${D.ran.duration_ms}</code></div>
+    <div class="node off" style="left:690px;top:212px;width:422px;height:108px"><h2>不跑，直接告诉模型为什么</h2>比如模型要用一个不存在的工具 guess：<br><code>${esc(D.norun.content)}</code></div>
+    <div class="node off" style="left:1144px;top:212px;width:292px;height:108px"><h2>没跑过，就没有时间</h2><code>started_at&nbsp; null<br>duration_ms null</code></div></div>` },
+  { nav: "③ 代码版本", t: "③ Coding Agent 层：Run 一开始，问 git 两件事", say: "commit 就是代码的一次存档，有自己的编号。记下编号，以后才能找回当时的代码。写进每个 Run 开头的那一行（run_start）。", html: () => map(3) + `<div class="panel"><div class="two">
+    <div class="card"><h2>你的项目是哪一份？</h2><dl><dt>现在在哪个 commit</dt><dd>${D.git.commit.slice(0, 7)}</dd><dt>在哪个分支</dt><dd>${esc(D.git.branch)}</dd><dt>有没有没提交的改动</dt><dd>${D.git.dirty ? "有" : "没有"}</dd></dl><p>不在 git 项目里，或者电脑上没有 git，就记 null，gcode 照常干活。</p></div>
+    <div class="card"><h2>gcode 自己是哪一份？</h2><dl><dt>是直接用源码跑的吗</dt><dd style="font-family:var(--sans)">是，安装记录里写着</dd><dt>那个文件夹在哪个 commit</dt><dd>${D.gcode.slice(0, 7)}</dd></dl><p>不是直接用源码跑的，就记 null。</p><p class="pit">审查时抓到的错：别的项目把 gcode 装进自己的 src 里，第一版会把<b>那个项目</b>的 commit 当成 gcode 的。所以改成先看安装记录。</p></div></div>
+    <p class="cost">代价：每个 Run 开始前多等一下，平时约 25 毫秒，试过的最大项目约 160 毫秒。</p></div>` },
+  { nav: "合起来", t: `合起来：${TOTAL}花在哪里，一眼就看出来`, say: `还是开头那次真实运行。模型回复 4 次，共 ${MODEL}；工具跑了 3 次，共 ${TOOL}，其中 2 秒是那个测试自己在等。鼠标放到一行上看细节。`, html: chart },
+];
+let i = 0;
+function draw() {
+  const s = STORY[i];
+  $("h1").textContent = s.t; $(".say").textContent = s.say; $(".stage").innerHTML = s.html();
+  $("nav").innerHTML = STORY.map((s, k) => `<button data-go="${k}" ${k === i ? 'aria-current="step"' : ""}>${s.nav}</button>`).join("");
+  document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { i = +b.dataset.go; draw(); });
+  document.querySelectorAll("[data-case]").forEach(b => b.onclick = () => { kase = +b.dataset.case; draw(); });
+  if ($("#flip")) $("#flip").onclick = () => { asTable = !asTable; draw(); };
+  tips();
+  $("#where").textContent = `第 ${i + 1} 步，共 ${STORY.length} 步`; $("#prev").disabled = !i; $("#next").disabled = i === STORY.length - 1;
+  $(".stage").style.transform = `scale(${Math.min(innerWidth - 40, 1436) / 1436})`;
+}
+const move = d => { if (STORY[i + d]) { i += d; draw(); } };
+$("#prev").onclick = () => move(-1); $("#next").onclick = () => move(1);
+addEventListener("keydown", e => { if (e.key === "ArrowRight") move(1); if (e.key === "ArrowLeft") move(-1); });
+addEventListener("resize", draw);
+const place = location.hash.match(/^#(\d)(?:\.(\d))?$/); if (place) { i = place[1] - 1; if (place[2]) { kase = place[2] - 1; asTable = i === 5; } }
+draw();
+</script>
+</body>
+</html>
