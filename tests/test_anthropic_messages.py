@@ -2,6 +2,8 @@
 
 import asyncio
 import threading
+import time
+from datetime import datetime, timedelta
 
 import pytest
 from conftest import Gcode, provider
@@ -272,6 +274,136 @@ def test_reply_records_where_it_came_from(server: FakeServer):
     assert reply.stop_reason == "stop"
 
 
+def ask_step_by_step(server: FakeServer, go_on: threading.Event) -> AssistantMessage:
+    """Ask once, and set `go_on` 0.1 s after the reply has started a part."""
+    agent = Agent(stream, "", [])
+    replies: list[AssistantMessage] = []
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "message_start" and event.message.role == "assistant":
+            replies.append(event.message)
+
+    async def run() -> None:
+        agent.subscribe(listen)
+        async with asyncio.timeout(TIME_LIMIT):
+            run = asyncio.create_task(agent.prompt("Go", fake_model(server)))
+            # The message grows while the reply arrives
+            while not replies or not replies[0].content:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.1)
+            go_on.set()
+            await run
+
+    asyncio.run(run())
+    return replies[0]
+
+
+def test_reply_records_how_long_it_took(server: FakeServer):
+    first_part_seen = threading.Event()
+    server.say("Hello", first_part_seen, " world")
+    agent = Agent(stream, "", [])
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "message_update" and not first_part_seen.is_set():
+            # Nothing goes on during this sleep, so the rest has to come later
+            time.sleep(0.1)
+            first_part_seen.set()
+
+    agent.subscribe(listen)
+    before = datetime.now().astimezone()
+    asyncio.run(agent.prompt("Say hi", fake_model(server)))
+    after = datetime.now().astimezone()
+
+    reply = agent.messages[-1]
+    assert isinstance(reply, AssistantMessage)
+    assert reply.started_at is not None
+    assert reply.duration_ms is not None
+    assert reply.time_to_first_token_ms is not None
+    assert reply.duration_ms - reply.time_to_first_token_ms >= 100
+    assert before <= reply.started_at
+    assert reply.started_at + timedelta(milliseconds=reply.duration_ms - 1) <= after
+
+
+def test_first_token_can_be_a_tool_call(server: FakeServer):
+    go_on = threading.Event()
+    server.call_tools(("read", {"path": "hello.py"}), waits_before_end=go_on)
+    server.say("Done")
+
+    reply = ask_step_by_step(server, go_on)
+
+    assert reply.duration_ms is not None
+    assert reply.time_to_first_token_ms is not None
+    assert reply.duration_ms - reply.time_to_first_token_ms >= 100
+
+
+# DeepSeek starts an empty part long before it sends the first piece of it. A gateway
+# may send an empty piece, too.
+@pytest.mark.parametrize("empty_pieces", [[], [""]])
+def test_empty_start_is_not_the_first_token(
+    server: FakeServer, empty_pieces: list[str]
+):
+    go_on = threading.Event()
+    server.say(*empty_pieces, go_on, "Hello")
+
+    reply = ask_step_by_step(server, go_on)
+
+    assert reply.time_to_first_token_ms is not None
+    assert reply.time_to_first_token_ms >= 100
+
+
+def test_reply_records_how_often_it_was_asked_again(server: FakeServer):
+    server.fail(529, "busy")
+    server.fail(529, "still busy")
+    server.say("Hello")
+
+    reply = ask(server, "Say hi")[-1]
+
+    assert isinstance(reply, AssistantMessage)
+    assert reply.stop_reason == "stop"
+    assert reply.retries == 2
+
+
+def test_failed_reply_records_how_often_it_was_asked_again(server: FakeServer):
+    for _ in range(3):
+        server.fail(529, "busy")
+
+    reply = ask(server, "Say hi")[-1]
+
+    assert isinstance(reply, AssistantMessage)
+    assert reply.stop_reason == "error"
+    assert reply.retries == 2
+    assert reply.started_at is not None
+    assert reply.duration_ms is not None
+    # Nothing arrived, so nobody knows these
+    assert reply.time_to_first_token_ms is None
+    assert reply.response_id is None
+
+
+def test_reply_aborted_before_it_begins_records_what_is_known(server: FakeServer):
+    never_sent = threading.Event()
+    server.fail(529, "busy")
+    server.say("Hello", waits_before_start=never_sent)
+    agent = Agent(stream, "", [])
+
+    async def abort_early() -> None:
+        async with asyncio.timeout(TIME_LIMIT):
+            run = asyncio.create_task(agent.prompt("Go", fake_model(server)))
+            await asyncio.to_thread(server.is_waiting.wait)
+            agent.abort()
+            await run
+
+    asyncio.run(abort_early())
+    never_sent.set()
+
+    reply = agent.messages[-1]
+    assert isinstance(reply, AssistantMessage)
+    assert reply.stop_reason == "aborted"
+    assert reply.retries == 1
+    assert reply.started_at is not None
+    assert reply.duration_ms is not None
+    assert reply.time_to_first_token_ms is None
+
+
 def test_reply_records_that_it_got_too_long(server: FakeServer):
     server.say("Hello", stop_reason="max_tokens")
 
@@ -348,6 +480,9 @@ def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
     assert isinstance(reply, AssistantMessage)
     assert reply.stop_reason == "aborted"
     assert reply.usage.input == 11
+    assert reply.response_id == "msg_fake"
+    assert reply.duration_ms is not None
+    assert reply.time_to_first_token_ms is not None
     (call,) = reply.content
     assert isinstance(call, ToolCall)
     assert call.name == "read"

@@ -113,12 +113,12 @@ class Faux:
         if not self._replies:
             self._asked_too_often = True
         reply = self._replies.popleft()
-        # A real model always takes a moment
-        await asyncio.sleep(0)
         message = AssistantMessage(
             provider=model.provider, api=model.api, model=model.id
         )
         yield StartEvent(partial=message)
+        # A real model always takes a moment
+        await asyncio.sleep(0)
         if reply.thinking:
             thinking = ThinkingContent(thinking=reply.thinking, signature="signed")
             message.content.append(thinking)

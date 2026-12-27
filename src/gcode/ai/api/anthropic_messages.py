@@ -2,8 +2,14 @@
 
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 
-from anthropic import AsyncAnthropic
+from anthropic import (
+    APIRequest,
+    AsyncAnthropic,
+    AsyncAPIResponse,
+    AsyncCallNext,
+)
 from anthropic.types import (
     MessageDeltaUsage,
     MessageParam,
@@ -17,6 +23,7 @@ from anthropic.types import (
 )
 from anthropic.types import Usage as ApiUsage
 
+from gcode.ai.stopwatch import Stopwatch
 from gcode.ai.types import (
     AssistantContent,
     AssistantMessage,
@@ -48,9 +55,19 @@ STOP_REASONS: dict[str, StopReason] = {
 async def stream_anthropic_messages(
     model: Model, context: Context
 ) -> AsyncIterator[AssistantMessageEvent]:
-    reply = AssistantMessage(provider=model.provider, api=model.api, model=model.id)
+    stopwatch = Stopwatch()
+    reply = AssistantMessage(
+        provider=model.provider,
+        api=model.api,
+        model=model.id,
+        started_at=stopwatch.started_at,
+    )
+    # Before the request, so that an abort at any time finds here what is known by then
+    yield StartEvent(partial=reply)
     try:
-        async for event in _read_reply(model, context, reply):
+        async for event in _read_reply(model, context, reply, stopwatch):
+            if event.delta:
+                _record_first_token(reply, stopwatch)
             yield event
         if reply.stop_reason is None:
             raise ConnectionError("The connection closed before the reply was complete")
@@ -60,21 +77,35 @@ async def stream_anthropic_messages(
         reply.stop_reason = "error"
         # Some Providers repeat the key when they refuse it
         reply.error_message = str(error).replace(model.api_key, "[API key]")
+    finally:
+        # An abort comes by here too
+        reply.duration_ms = stopwatch.elapsed_ms()
+    if reply.failed:
         yield ErrorEvent(message=reply)
     else:
         yield DoneEvent(message=reply)
 
 
 async def _read_reply(
-    model: Model, context: Context, reply: AssistantMessage
-) -> AsyncIterator[AssistantMessageEvent]:
+    model: Model, context: Context, reply: AssistantMessage, stopwatch: Stopwatch
+) -> AsyncIterator[TextDeltaEvent | ThinkingDeltaEvent]:
     """Send the request, and fill in `reply` while the answer arrives."""
     # Some Providers start a part before the last one is complete, so each event is
     # matched to its part by number
     parts: dict[int, AssistantContent] = {}
     # The arguments of a Tool Call arrive as pieces of one JSON text
     arguments: dict[int, str] = {}
-    async with AsyncAnthropic(api_key=model.api_key, base_url=model.base_url) as client:
+
+    async def count_retries(
+        request: APIRequest, call_next: AsyncCallNext
+    ) -> AsyncAPIResponse[Any]:
+        # The library sends a failed request again by itself, and comes by here each time
+        reply.retries = request.retries_taken
+        return await call_next(request)
+
+    async with AsyncAnthropic(
+        api_key=model.api_key, base_url=model.base_url, middleware=[count_retries]
+    ) as client:
         events = await client.messages.create(
             model=model.id,
             max_tokens=model.max_tokens,
@@ -83,10 +114,11 @@ async def _read_reply(
             tools=[_to_api_tool(tool) for tool in context.tools],
             stream=True,
         )
-        yield StartEvent(partial=reply)
         async for event in events:
             match event.type:
                 case "message_start":
+                    reply.response_model = event.message.model
+                    reply.response_id = event.message.id
                     _record_usage(event.message.usage, reply.usage)
                 case "content_block_start":
                     part = _start_part(event)
@@ -100,6 +132,9 @@ async def _read_reply(
                         yield TextDeltaEvent(delta=part.text, partial=reply)
                     elif part.type == "thinking" and part.thinking:
                         yield ThinkingDeltaEvent(delta=part.thinking, partial=reply)
+                    elif part.type == "toolCall":
+                        # It has no event of its own, but its name is already here
+                        _record_first_token(reply, stopwatch)
                 case "content_block_delta":
                     part = parts.get(event.index)
                     delta = event.delta
@@ -128,6 +163,12 @@ async def _read_reply(
                         reply.stop_reason = STOP_REASONS[reason]
                     elif reason:
                         raise RuntimeError(f"The model stopped early: {reason}")
+
+
+def _record_first_token(reply: AssistantMessage, stopwatch: Stopwatch) -> None:
+    """Call this for each piece of the answer. Only the first one counts."""
+    if reply.time_to_first_token_ms is None:
+        reply.time_to_first_token_ms = stopwatch.elapsed_ms()
 
 
 def _start_part(event: RawContentBlockStartEvent) -> AssistantContent | None:

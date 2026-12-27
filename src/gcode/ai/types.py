@@ -1,6 +1,7 @@
 """The words the AI layer uses: models, messages, tools, and the events of one reply."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -76,6 +77,16 @@ class AssistantMessage(BaseModel):
     provider: str
     api: Api
     model: str
+    # What the Provider says: which model really answered, and its id for this reply
+    response_model: str | None = None
+    response_id: str | None = None
+    # How often the request had to be sent again. None when it was never sent.
+    retries: int | None = None
+    # When gcode began to ask, and how long it took from there
+    started_at: datetime | None = None
+    duration_ms: int | None = None
+    # Until the first piece of thinking, text or a Tool Call
+    time_to_first_token_ms: int | None = None
     usage: Usage = Usage()
     # None while the reply is still arriving
     stop_reason: StopReason | None = None
@@ -92,8 +103,12 @@ class ToolResultMessage(BaseModel):
 
     role: Literal["toolResult"] = "toolResult"
     tool_call_id: str
+    tool_name: str
     content: str
     is_error: bool
+    # Both are None when the tool did not run, for example because it was blocked
+    started_at: datetime | None = None
+    duration_ms: int | None = None
 
 
 Message = UserMessage | AssistantMessage | ToolResultMessage
@@ -118,7 +133,7 @@ class Context(BaseModel):
 
 
 class StartEvent(BaseModel):
-    """The reply begins. `partial` is still empty, and it keeps growing."""
+    """gcode is about to ask. `partial` is still empty, and it keeps growing."""
 
     type: Literal["start"] = "start"
     partial: AssistantMessage
@@ -154,8 +169,8 @@ class ErrorEvent(BaseModel):
     message: AssistantMessage
 
 
-# A reply begins with a StartEvent, unless the request already fails. Every reply ends
-# with exactly one DoneEvent or ErrorEvent.
+# Every reply begins with a StartEvent, and ends with exactly one DoneEvent or ErrorEvent.
+# Only an aborted one just stops.
 AssistantMessageEvent = (
     StartEvent | TextDeltaEvent | ThinkingDeltaEvent | DoneEvent | ErrorEvent
 )
