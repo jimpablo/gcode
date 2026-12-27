@@ -3,7 +3,7 @@
 import json
 from collections.abc import AsyncIterator
 
-from anthropic import APIConnectionError, APIStatusError, AsyncAnthropic
+from anthropic import APIConnectionError, APIStatusError, AsyncAnthropic, Timeout
 from anthropic.types import (
     MessageDeltaUsage,
     MessageParam,
@@ -17,6 +17,7 @@ from anthropic.types import (
 )
 from anthropic.types import Usage as ApiUsage
 
+from gcode.ai.limits import MAX_WAIT_MS
 from gcode.ai.stopwatch import Stopwatch
 from gcode.ai.types import (
     AssistantContent,
@@ -97,9 +98,14 @@ async def _read_reply(
     # The arguments of a Tool Call arrive as pieces of one JSON text
     arguments: dict[int, str] = {}
 
-    # Ask only once: to ask again is up to the caller
     async with AsyncAnthropic(
-        api_key=model.api_key, base_url=model.base_url, max_retries=0
+        api_key=model.api_key,
+        base_url=model.base_url,
+        # Ask only once: to ask again is up to the caller
+        max_retries=0,
+        # How long the server may say nothing, not how long the whole reply may take. A
+        # ping counts as a sign. For connecting, keep the 5 seconds of the library.
+        timeout=Timeout(MAX_WAIT_MS / 1000, connect=5),
     ) as client:
         events = await client.messages.create(
             model=model.id,

@@ -54,6 +54,20 @@ def test_busy_server_is_asked_again(gcode: Gcode, server: FakeServer):
     assert server.requests[1] == server.requests[0]
 
 
+def test_run_ends_at_once_when_the_server_asks_for_a_long_wait(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.fail(429, "5-hour limit reached", {"retry-after": "5430"})
+
+    result = gcode.run("Say hi")
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "5-hour limit reached" in result.stderr
+    assert result.stderr.endswith("(the server asks to wait 1 h 31 min)\n")
+
+
 def test_run_ends_after_four_failures(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     for _ in range(4):

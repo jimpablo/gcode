@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BufferedIOBase
 from typing import Any, Self
 
 
@@ -41,6 +42,8 @@ class Reply:
     headers: Mapping[str, str] = field(default_factory=dict)
     # The connection breaks after the last piece, and gcode can tell that more was coming
     breaks: bool = False
+    # The server sends pings while it waits for an Event
+    sends_pings: bool = False
 
 
 @dataclass
@@ -98,6 +101,7 @@ class FakeServer:
         error: str = "",
         waits_before_start: threading.Event | None = None,
         waits_before_end: threading.Event | None = None,
+        sends_pings: bool = False,
     ) -> None:
         """Line up an answer. Each string is sent on its own, like a real model does.
 
@@ -122,7 +126,8 @@ class FakeServer:
         - `error`: the server reports this error.
 
         The server waits for `waits_before_start` before it sends anything, and for
-        `waits_before_end` after the last part.
+        `waits_before_end` after the last part. With `sends_pings` it sends a ping every
+        0.1 seconds while it waits in the middle of the answer.
         """
         if stop_reason is None:
             stop_reason = "tool_use" if tool_calls else "end_turn"
@@ -175,7 +180,14 @@ class FakeServer:
         else:
             pieces += [_sse("message_delta", **last_event), _sse("message_stop")]
         self._replies.append(
-            Reply(200, "text/event-stream", pieces, waits_before_start, breaks=breaks)
+            Reply(
+                200,
+                "text/event-stream",
+                pieces,
+                waits_before_start,
+                breaks=breaks,
+                sends_pings=sends_pings,
+            )
         )
 
     def call_tools(
@@ -205,9 +217,16 @@ class FakeServer:
             return _error_reply(400, "no reply left")
         return self._replies.popleft()
 
-    def _wait_for(self, go_on: threading.Event) -> None:
+    def _wait_for(
+        self, go_on: threading.Event, pings_to: BufferedIOBase | None = None
+    ) -> None:
         self.is_waiting.set()
-        go_on.wait(timeout=60)
+        # At most one minute
+        for _ in range(600):
+            if go_on.wait(0.1):
+                break
+            if pings_to:
+                pings_to.write(_sse("ping"))
         self.is_waiting.clear()
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
@@ -238,7 +257,8 @@ class FakeServer:
                     self.end_headers()
                     for piece in reply.pieces:
                         if isinstance(piece, threading.Event):
-                            server._wait_for(piece)
+                            pings_to = self.wfile if reply.sends_pings else None
+                            server._wait_for(piece, pings_to)
                         else:
                             self.wfile.write(piece)
 
