@@ -148,12 +148,8 @@ def test_cancelled_tool_stops_everything_the_command_started(
     agent = Agent(faux.stream, "", [create_bash_tool(tmp_path)])
     faux.call_tools(("bash", {"command": SLOW_COMMAND}))
 
-    async def use_the_tool() -> None:
-        async for _ in agent.prompt("Go", faux.model):
-            pass
-
     async def leave_halfway() -> None:
-        run = asyncio.create_task(use_the_tool())
+        run = asyncio.create_task(agent.prompt("Go", faux.model))
         await asyncio.to_thread(wait_for_text, pids_file)
         assert not run.done()
 

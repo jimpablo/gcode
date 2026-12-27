@@ -5,6 +5,8 @@ import os
 import signal
 import sys
 
+from gcode.agent.types import AgentEvent
+from gcode.ai.types import AssistantMessage
 from gcode.coding_agent.agent_session import AgentSession
 
 
@@ -26,10 +28,17 @@ async def run_print_mode(session: AgentSession, prompt: str) -> int:
         if signal.getsignal(number) != signal.SIG_IGN:
             asyncio.get_running_loop().add_signal_handler(number, stop, number)
 
-    async for event in session.prompt(prompt):
+    reply: AssistantMessage | None = None
+
+    def listen(event: AgentEvent) -> None:
+        nonlocal reply
         # Each reply replaces the one before it, so the last one stays
         if event.type == "message_end" and event.message.role == "assistant":
             reply = event.message
+
+    session.subscribe(listen)
+    await session.prompt(prompt)
+    assert reply is not None
 
     if reply.stop_reason == "aborted":
         # Programs usually return this number after a signal

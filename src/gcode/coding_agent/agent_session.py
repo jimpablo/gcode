@@ -1,10 +1,9 @@
 """AgentSession connects the parts. Every way of using gcode talks only to it."""
 
-from collections.abc import AsyncIterator
 from pathlib import Path
 
 from gcode.agent.agent import Agent
-from gcode.agent.types import AgentEvent
+from gcode.agent.types import AgentEvent, AgentEventSink
 from gcode.ai.stream import stream
 from gcode.ai.types import Model
 from gcode.coding_agent.context_files import load_context_files
@@ -30,26 +29,29 @@ class AgentSession:
         ]
         context_files = load_context_files(cwd)
         self._system_prompt = build_system_prompt(self._tools, cwd, context_files)
-        self._agent = Agent(
-            stream,
-            self._system_prompt,
-            self._tools,
-            on_event=self._save_event,
-            on_crash=session_manager.save_crash,
-        )
+        self._agent = Agent(stream, self._system_prompt, self._tools)
+        self._agent.subscribe(self._handle_event)
+        self._listeners: list[AgentEventSink] = []
 
-    def prompt(self, text: str) -> AsyncIterator[AgentEvent]:
-        """Start a Run. It is saved in the Session while it happens."""
-        return self._agent.prompt(text, self.model)
+    def subscribe(self, listener: AgentEventSink) -> None:
+        """Call `listener` with every Agent Event. It has to be quick."""
+        self._listeners.append(listener)
+
+    async def prompt(self, text: str) -> None:
+        """Carry out one Run, and save it in the Session while it happens."""
+        self._session_manager.start_run(self.model, self._system_prompt, self._tools)
+        try:
+            await self._agent.prompt(text, self.model)
+        except Exception as error:
+            self._session_manager.save_crash(error)
+            raise
 
     def abort(self) -> None:
         """Stop the current Run, if there is one."""
         self._agent.abort()
 
-    def _save_event(self, event: AgentEvent) -> None:
-        if event.type == "agent_start":
-            self._session_manager.start_run(
-                self.model, self._system_prompt, self._tools
-            )
-        else:
-            self._session_manager.save_event(event)
+    def _handle_event(self, event: AgentEvent) -> None:
+        # Save first, so that nobody sees more than the Session holds
+        self._session_manager.save_event(event)
+        for listener in self._listeners:
+            listener(event)

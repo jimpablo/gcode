@@ -76,34 +76,30 @@ def stuck_tool(steps: list[str]) -> AgentTool:
 
 def run(agent: Agent, text: str, faux: Faux) -> list[AgentEvent]:
     """Carry out one Run and collect its Agent Events."""
+    events: list[AgentEvent] = []
+    agent.subscribe(events.append)
+    asyncio.run(agent.prompt(text, faux.model))
+    # A copy, because the next Run of this Agent goes on with the same list
+    return list(events)
 
-    async def collect() -> list[AgentEvent]:
-        return [event async for event in agent.prompt(text, faux.model)]
 
-    return asyncio.run(collect())
+def run_and_abort(agent: Agent, faux: Faux, moment: str) -> list[AgentEvent]:
+    """Carry out one Run, and abort it when this kind of Agent Event arrives."""
+    events: list[AgentEvent] = []
 
+    def listen(event: AgentEvent) -> None:
+        events.append(event)
+        if event.type == moment:
+            agent.abort()
 
-def run_and_abort(
-    agent: Agent, faux: Faux, moment: str, *, reader_is_busy: bool = False
-) -> list[AgentEvent]:
-    """Carry out one Run, and abort it when this kind of Agent Event arrives.
-
-    A busy reader does not look at the next Agent Event before the Run is over.
-    """
-
-    async def collect() -> list[AgentEvent]:
-        events = []
+    async def carry_out() -> None:
         # If the abort does not work, fail instead of waiting forever
         async with asyncio.timeout(5):
-            async for event in agent.prompt("Go", faux.model):
-                events.append(event)
-                if event.type == moment:
-                    agent.abort()
-                    while reader_is_busy and not agent.messages:
-                        await asyncio.sleep(0.01)
-        return events
+            await agent.prompt("Go", faux.model)
 
-    return asyncio.run(collect())
+    agent.subscribe(listen)
+    asyncio.run(carry_out())
+    return list(events)
 
 
 def last_reply(agent: Agent) -> AssistantMessage:
@@ -242,13 +238,17 @@ def test_progress_arrives_while_the_tool_is_still_running(faux: Faux):
             return arguments.text
 
         results = []
-        agent = Agent(faux.stream, "", [echo_tool(echo)])
-        async for event in agent.prompt("Go", faux.model):
+
+        def listen(event: AgentEvent) -> None:
             if event.type == "tool_execution_update":
                 results.append(event.partial_result)
                 progress_seen.set()
             elif event.type == "tool_execution_end":
                 results.append(event.result)
+
+        agent = Agent(faux.stream, "", [echo_tool(echo)])
+        agent.subscribe(listen)
+        await agent.prompt("Go", faux.model)
         return results
 
     faux.call_tools(("echo", {"text": "Hello"}))
@@ -453,12 +453,11 @@ def test_second_run_sees_the_first_one(faux: Faux):
     ]
 
 
-@pytest.mark.parametrize("reader_is_busy", [False, True])
-def test_abort_stops_the_model_halfway(faux: Faux, reader_is_busy: bool):
+def test_abort_stops_the_model_halfway(faux: Faux):
     faux.get_stuck("Hel", ("echo", {"text": "Hello"}))
     agent = Agent(faux.stream, "", [echo_tool(say_it_back)])
 
-    events = run_and_abort(agent, faux, "message_update", reader_is_busy=reader_is_busy)
+    events = run_and_abort(agent, faux, "message_update")
 
     # The tool does not run: the model may not have finished asking for it
     assert [describe(event) for event in events] == [
@@ -477,17 +476,12 @@ def test_abort_stops_the_model_halfway(faux: Faux, reader_is_busy: bool):
     assert reply.content[0] == TextContent(text="Hel")
 
 
-@pytest.mark.parametrize("reader_is_busy", [False, True])
-def test_abort_stops_the_tool_and_all_that_should_follow(
-    faux: Faux, reader_is_busy: bool
-):
+def test_abort_stops_the_tool_and_all_that_should_follow(faux: Faux):
     steps = []
     faux.call_tools(("echo", {"text": "first"}), ("echo", {"text": "second"}))
     agent = Agent(faux.stream, "", [stuck_tool(steps)])
 
-    events = run_and_abort(
-        agent, faux, "tool_execution_update", reader_is_busy=reader_is_busy
-    )
+    events = run_and_abort(agent, faux, "tool_execution_update")
 
     # The second tool never starts, and the model is not asked again
     assert steps == ["start first", "clean up first"]
@@ -537,20 +531,23 @@ def test_next_run_goes_on_after_an_abort(faux: Faux):
 
 def test_second_abort_does_not_interrupt_the_cleanup(faux: Faux):
     steps = []
-    faux.call_tools(("echo", {"text": "first"}))
-    agent = Agent(faux.stream, "", [stuck_tool(steps)])
 
-    async def abort_twice() -> None:
-        async for event in agent.prompt("Go", faux.model):
-            if event.type == "tool_execution_update":
-                agent.abort()
-                # Now the cleanup begins, and it takes longer than this
-                await asyncio.sleep(0)
-                agent.abort()
+    async def echo(arguments: EchoArguments, on_update: ToolUpdateCallback) -> str:
+        agent.abort()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            agent.abort()
+            await asyncio.sleep(0)
+            steps.append("cleaned up")
+        return arguments.text
 
-    asyncio.run(abort_twice())
+    faux.call_tools(("echo", {"text": "Hello"}))
+    agent = Agent(faux.stream, "", [echo_tool(echo)])
 
-    assert steps == ["start first", "clean up first"]
+    run(agent, "Go", faux)
+
+    assert steps == ["cleaned up"]
 
 
 def test_abort_counts_when_the_tool_times_out_in_the_same_moment(faux: Faux):
@@ -604,43 +601,54 @@ def test_abort_can_come_from_inside_before_tool_call(faux: Faux):
     assert last_reply(agent).stop_reason == "aborted"
 
 
-def test_run_stops_when_its_reader_leaves(faux: Faux):
+def test_run_stops_when_nobody_waits_for_it_anymore(faux: Faux):
     steps = []
+    events: list[AgentEvent] = []
     faux.call_tools(("echo", {"text": "first"}))
     agent = Agent(faux.stream, "", [stuck_tool(steps)])
+    agent.subscribe(events.append)
 
-    async def leave_halfway() -> list[str]:
-        async def read() -> None:
-            async for _ in agent.prompt("Go", faux.model):
-                pass
-
-        reader = asyncio.create_task(read())
+    async def leave_halfway() -> None:
+        waiting = asyncio.create_task(agent.prompt("Go", faux.model))
         while not steps:
             await asyncio.sleep(0)
-        reader.cancel()
-        await asyncio.wait([reader])
+        waiting.cancel()
+        await asyncio.wait([waiting], timeout=5)
         # Look now: asyncio.run stops everything at its end anyway
-        return list(steps)
+        assert steps == ["start first", "clean up first"]
+        assert_complete(events)
 
-    assert asyncio.run(leave_halfway()) == ["start first", "clean up first"]
+    asyncio.run(leave_halfway())
+
+    assert last_reply(agent).stop_reason == "aborted"
 
 
 def test_abort_in_the_moment_the_run_starts(faux: Faux):
+    events: list[AgentEvent] = []
     faux.get_stuck("Hel")
     agent = Agent(faux.stream, "", [])
+    agent.subscribe(events.append)
 
-    async def abort_at_once() -> list[AgentEvent]:
-        async def read() -> list[AgentEvent]:
-            return [event async for event in agent.prompt("Go", faux.model)]
-
-        reader = asyncio.create_task(read())
-        # Just enough time for the reader to ask for the first Agent Event
+    async def abort_at_once() -> None:
+        waiting = asyncio.create_task(agent.prompt("Go", faux.model))
+        # Just enough time for prompt() to begin
         await asyncio.sleep(0)
         agent.abort()
-        return await reader
+        await waiting
 
-    events = asyncio.run(abort_at_once())
+    asyncio.run(abort_at_once())
 
+    assert_complete(events)
+    assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_first_agent_event_can_already_abort_the_run(faux: Faux):
+    agent = Agent(faux.stream, "", [])
+
+    events = run_and_abort(agent, faux, "agent_start")
+
+    # The model is not asked at all
+    assert faux.contexts == []
     assert_complete(events)
     assert last_reply(agent).stop_reason == "aborted"
 
@@ -656,64 +664,15 @@ def test_abort_without_a_run_does_nothing(faux: Faux):
     assert last_reply(agent).stop_reason == "stop"
 
 
-def test_on_event_does_not_wait_for_the_reader(faux: Faux):
-    faux.call_tools(("echo", {"text": "Hi"}))
-    faux.say("Done")
-    reported: list[AgentEvent] = []
-    agent = Agent(faux.stream, "", [echo_tool(say_it_back)], on_event=reported.append)
+def test_every_listener_gets_every_agent_event(faux: Faux):
+    first: list[AgentEvent] = []
+    second: list[AgentEvent] = []
+    faux.say("Hello")
+    agent = Agent(faux.stream, "", [])
+    agent.subscribe(first.append)
+    agent.subscribe(second.append)
 
-    async def read_slowly() -> list[AgentEvent]:
-        events = []
-        async with asyncio.timeout(5):
-            async for event in agent.prompt("Go", faux.model):
-                # It has always seen the Agent Event before the reader does
-                assert event in reported
-                events.append(event)
-                # Look at the next one only when the Run is over
-                while reported[-1].type != "agent_end":
-                    await asyncio.sleep(0)
-        return events
+    asyncio.run(agent.prompt("Say hi", faux.model))
 
-    assert asyncio.run(read_slowly()) == reported
-    assert_complete(reported)
-
-
-def test_on_event_gets_everything_when_the_reader_leaves(faux: Faux):
-    faux.get_stuck("Hel")
-    reported: list[AgentEvent] = []
-    agent = Agent(faux.stream, "", [], on_event=reported.append)
-
-    async def leave_at_once() -> None:
-        async for _ in agent.prompt("Go", faux.model):
-            break
-
-    asyncio.run(leave_at_once())
-
-    assert_complete(reported)
-    assert last_reply(agent).stop_reason == "aborted"
-
-
-def test_on_crash_does_not_need_a_reader(faux: Faux):
-    crashes: list[Exception] = []
-    # The Agent asks for a reply that nobody lined up
-    agent = Agent(faux.stream, "", [], on_crash=crashes.append)
-
-    async def leave_at_once() -> None:
-        async for _ in agent.prompt("Go", faux.model):
-            break
-        await asyncio.sleep(0.01)
-        assert len(crashes) == 1
-
-    asyncio.run(leave_at_once())
-
-    assert isinstance(crashes[0], AssertionError)
-
-
-def test_on_crash_is_not_for_an_abort(faux: Faux):
-    crashes: list[Exception] = []
-    faux.get_stuck("Hel")
-    agent = Agent(faux.stream, "", [], on_crash=crashes.append)
-
-    run_and_abort(agent, faux, "message_update")
-
-    assert crashes == []
+    assert_complete(first)
+    assert first == second
