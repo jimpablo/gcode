@@ -2,11 +2,11 @@
 
 import re
 
-# Everything that Python counts as the end of a line. Markdown only knows \n, and Textual
-# repeats some of the text when the two do not agree.
+# Everything that Python counts as the end of a line. Markdown does not know all of them,
+# and Textual repeats some of the text when the two do not agree.
 LINE_ENDS = re.compile(r"\r\n?|[\v\f\x1c-\x1e\x85\u2028\u2029]")
 
-# What a terminal does not draw but carry out. A code that is not complete counts too,
+# What a terminal carries out instead of drawing it. A code that is not complete counts too,
 # because the rest of it may still arrive.
 CODES = re.compile(
     # ESC [ 31 m: colors, moving the cursor, clearing the screen
@@ -21,5 +21,8 @@ CODES = re.compile(
 
 
 def clean_text(text: str) -> str:
-    """Remove escape codes, and end every line with \\n."""
+    """Remove escape codes, and end every line with \\n.
+
+    When a text grows, what is already clean stays as it is.
+    """
     return CODES.sub("", LINE_ENDS.sub("\n", text))

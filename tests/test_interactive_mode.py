@@ -1,15 +1,27 @@
 """Talk to gcode in the TUI like a user does. The fake server plays the model."""
 
+import asyncio
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
 
 import pytest
 from conftest import Gcode, provider, read_session, session_path
 from fake_server import FakeServer
+from faux import Faux
 from tui import Tui, run_tui
 
+from gcode.ai.types import (
+    AssistantMessage,
+    AssistantMessageEvent,
+    Context,
+    Model,
+    StartEvent,
+    TextDeltaEvent,
+    ThinkingDeltaEvent,
+)
+from gcode.coding_agent import agent_session
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.interactive.interactive_mode import InteractiveMode
 from gcode.coding_agent.model_config import select_model
@@ -100,6 +112,93 @@ async def test_thinking_is_only_mentioned(open_tui: OpenTui, server: FakeServer)
         end.set()
         await tui.wait_for_end()
         assert "Let me see." not in tui.screen
+
+
+async def test_text_appears_when_the_model_thinks_again(
+    open_tui: OpenTui, monkeypatch: pytest.MonkeyPatch
+):
+    async def stream(
+        model: Model, context: Context
+    ) -> AsyncIterator[AssistantMessageEvent]:
+        reply = AssistantMessage(provider="fake", api=model.api, model=model.id)
+        yield StartEvent(partial=reply)
+        yield TextDeltaEvent(delta="Let me see.", partial=reply)
+        yield ThinkingDeltaEvent(delta="Hm", partial=reply)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(agent_session, "stream", stream)
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("Thinking... ")
+        await tui.wait_for("Let me see.")
+        await tui.press("escape")
+        await tui.wait_for("Stopped.")
+
+
+async def test_a_crash_in_a_reply_does_not_mix_up_the_next_one(
+    open_tui: OpenTui, faux: Faux, monkeypatch: pytest.MonkeyPatch
+):
+    async def crash(
+        model: Model, context: Context
+    ) -> AsyncIterator[AssistantMessageEvent]:
+        reply = AssistantMessage(provider="fake", api=model.api, model=model.id)
+        yield StartEvent(partial=reply)
+        yield TextDeltaEvent(delta="Half an ans", partial=reply)
+        # Time to draw it
+        await asyncio.sleep(0.05)
+        raise KeyError("a bug")
+
+    streams = iter([crash, faux.stream])
+    monkeypatch.setattr(
+        agent_session,
+        "stream",
+        lambda model, context: next(streams)(model, context),
+    )
+    faux.say("All good.")
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("KeyError: 'a bug'")
+        await tui.wait_for_end()
+        await tui.send("Again")
+        await tui.wait_for("All good.")
+        assert tui.screen.index("> Again") < tui.screen.index("All good.")
+
+
+async def test_a_complete_reply_looks_as_if_it_had_come_at_once(
+    open_tui: OpenTui, server: FakeServer
+):
+    # Only the last piece says what the first one means
+    server.say("See [the ", "guide][g].\n\n", "1. one\n\n1. two\n", "\n[g]: http://x\n")
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("See the guide.")
+        await tui.wait_for_end()
+        talk = [line.strip() for line in tui.lines if line.strip()]
+        assert talk[1:4] == ["See the guide.", "1. one", "2. two"]
+
+
+async def test_a_reader_keeps_the_place_when_the_reply_is_complete(
+    open_tui: OpenTui, server: FakeServer
+):
+    end = threading.Event()
+    lines = "\n\n".join(f"line {number}" for number in range(50))
+    server.say(lines, end, "\n\nthe end")
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("line 49")
+        await tui.scroll_up()
+        await tui.wait_until(
+            lambda: "line 49" not in tui.screen, "The end is still visible"
+        )
+        # Without the scroll bar on the right
+        before = [line[:20].strip() for line in tui.lines[:30]]
+        end.set()
+        await tui.wait_for_end()
+        assert [line[:20].strip() for line in tui.lines[:30]] == before
 
 
 async def test_a_tool_shows_its_name(
@@ -298,6 +397,13 @@ async def test_ctrl_c_clears_the_input_and_then_quits(open_tui: OpenTui):
         await tui.wait_until(lambda: not tui.is_open, "gcode is still open")
 
 
+async def test_ctrl_c_quits_only_twice_in_a_row(open_tui: OpenTui):
+    async with open_tui() as tui:
+        await tui.press("ctrl+c", "a", "ctrl+c", "ctrl+c")
+        await tui.wait_for("Press Ctrl+C again to quit")
+        assert tui.is_open
+
+
 async def test_ctrl_d_quits_only_when_the_input_is_empty(
     open_tui: OpenTui, server: FakeServer
 ):
@@ -429,7 +535,7 @@ async def test_codes_are_gone_while_the_text_arrives(
 async def test_strange_line_ends_do_not_mix_up_the_text(
     open_tui: OpenTui, server: FakeServer
 ):
-    # Python counts all of these as line ends, but Markdown does not
+    # Python counts all of these as line ends, but Markdown only the last two kinds
     pieces = [
         "one\u2028two\x0cthree\x85four\n\n",
         "five\n\n",

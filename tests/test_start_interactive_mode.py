@@ -1,7 +1,9 @@
 """Start the real gcode command without a prompt. Most tests of the TUI are elsewhere."""
 
+import subprocess
+
 import pytest
-from conftest import Gcode, provider, read_session
+from conftest import GCODE, Gcode, provider, read_session
 from fake_server import FakeServer
 from terminal import Terminal
 
@@ -89,6 +91,21 @@ def test_without_a_prompt_gcode_needs_a_terminal(
         assert terminal.output.startswith("Error: ")
         assert "terminal" in terminal.output
     assert "\x1b" not in terminal.output
+
+
+def test_closed_stdin_is_no_terminal_either(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+
+    result = subprocess.run(
+        ["sh", "-c", f"'{GCODE}' <&-"],
+        env=gcode.env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == "Error: Without a prompt, gcode needs a terminal\n"
 
 
 def test_continue_still_needs_a_prompt(gcode: Gcode, server: FakeServer):

@@ -67,7 +67,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._activity = "Working"
         # What has arrived so far of the text that the model is writing
         self._arrived = ""
-        # Runs since the last Ctrl+C that could have quit
+        # Started by a Ctrl+C that had nothing else to do. The next one then quits.
         self._quit_offer: Stopwatch | None = None
 
     def compose(self) -> ComposeResult:
@@ -83,7 +83,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._draw_events()
 
     def _handle_key(self, key: str) -> bool:
-        """Do what the key stands for. Return False when it only edits the text."""
+        """Do what the key stands for. Return False when it is one for the input."""
         prompt_input = self.query_one(PromptInput)
         match key:
             case "enter":
@@ -91,9 +91,6 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 if text and not self._session.is_running:
                     prompt_input.clear()
                     self._start_run(text)
-            # Some terminals cannot tell Shift+Enter from Enter. Ctrl+J is for them.
-            case "shift+enter" | "ctrl+j":
-                prompt_input.replace("\n", *prompt_input.selection)
             case "escape":
                 self._session.abort()
             case "ctrl+c":
@@ -107,6 +104,9 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     def _copy_stop_clear_or_quit(self, prompt_input: PromptInput) -> None:
         """Do the first of these that makes sense right now."""
+        # Every Ctrl+C uses up the offer, so only two in a row can quit
+        quits = self._offers_to_quit()
+        self._quit_offer = None
         selected = self.screen.get_selected_text() or prompt_input.selected_text
         if selected:
             self.copy_to_clipboard(selected)
@@ -117,7 +117,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
             self._session.abort()
         elif prompt_input.text:
             prompt_input.clear()
-        elif self._offers_to_quit():
+        elif quits:
             self.exit()
         else:
             self._quit_offer = Stopwatch()
@@ -167,12 +167,11 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 elif piece.type == "text_delta":
                     self._activity = "Working"
                     self._arrived += piece.delta
-                    # When more is waiting already, draw it all at once
-                    if self._events.empty():
-                        await conversation.draw_text(self._arrived)
+                # When more is waiting already, draw it all at once
+                if self._arrived and self._events.empty():
+                    await conversation.show_preview(self._arrived)
             case "message_end":
                 self._activity = "Working"
-                # From here on only the message counts
                 await conversation.add_message(event.message)
                 self._show_footer()
 

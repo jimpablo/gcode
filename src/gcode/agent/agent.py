@@ -31,7 +31,7 @@ class Agent:
     ) -> None:
         # The conversation goes on after these
         self.messages = list(messages)
-        # True until `agent_end`, so also while an abort is still cleaning up
+        # True from the start of a Run until `agent_end`, also while an abort cleans up
         self.is_running = False
         self._stream = stream
         self._system_prompt = system_prompt

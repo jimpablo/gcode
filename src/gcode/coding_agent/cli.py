@@ -48,7 +48,8 @@ def main() -> int:
             return 0
         # Textual reads the keys from stdin, and draws on stderr
         streams = (sys.stdin, sys.stdout, sys.stderr)
-        if interactive and not all(stream.isatty() for stream in streams):
+        # A stream that the shell has closed is None
+        if interactive and not all(stream and stream.isatty() for stream in streams):
             print("Error: Without a prompt, gcode needs a terminal", file=sys.stderr)
             return 1
         cwd = Path.cwd()

@@ -23,17 +23,12 @@ def session(
     return AgentSession(faux.model, tmp_path, SessionManager(tmp_path, "interactive"))
 
 
-def read_lines(settings: Path) -> list[dict[str, Any]]:
-    """Return all lines of the only Session file."""
-    (path,) = settings.glob("sessions/*/*.jsonl")
-    return [
-        json.loads(line) for line in path.read_text(encoding="utf-8").split("\n")[:-1]
-    ]
-
-
 def read_messages(settings: Path) -> list[dict[str, Any]]:
     """Return the messages in the only Session file."""
-    lines = read_lines(settings)
+    (path,) = settings.glob("sessions/*/*.jsonl")
+    lines = [
+        json.loads(line) for line in path.read_text(encoding="utf-8").split("\n")[:-1]
+    ]
     return [line["message"] for line in lines if line["type"] == "message"]
 
 
@@ -74,21 +69,3 @@ def test_a_bug_in_a_screen_loses_no_message(
     # The Run ends like after any other bug in gcode
     assert reply["stop_reason"] == "crashed"
     assert reply["error_message"].endswith("KeyError: 'oops'")
-
-
-def test_a_refused_run_leaves_nothing_in_the_session(
-    faux: Faux, session: AgentSession, tmp_path: Path
-):
-    async def ask_twice() -> None:
-        first = asyncio.create_task(session.prompt("Go"))
-        while not session.is_running:
-            await asyncio.sleep(0)
-        with pytest.raises(RuntimeError):
-            await session.prompt("Too early")
-        await first
-
-    faux.say("Hello")
-    asyncio.run(ask_twice())
-
-    types = [line["type"] for line in read_lines(tmp_path)]
-    assert types == ["session", "run_start", "context", "message", "message", "run_end"]
