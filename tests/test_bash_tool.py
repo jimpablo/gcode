@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Gcode, provider, use_tool
+from conftest import Gcode, provider, use_tool, wait_for_text
 from fake_server import FakeServer
 from faux import Faux
 
@@ -52,14 +52,6 @@ def test_says_when_a_command_prints_nothing(gcode: Gcode, server: FakeServer):
 
 # Starts a program in the background, writes down both process ids, and waits
 SLOW_COMMAND = "echo started; sleep 60 & echo $$ $! > pids; wait"
-
-
-def wait_for_text(path: Path) -> None:
-    """Wait until something is written in the file."""
-    deadline = time.monotonic() + 20
-    while not path.exists() or not path.read_text(encoding="utf-8"):
-        assert time.monotonic() < deadline, f"Nothing was written in {path}"
-        time.sleep(0.01)
 
 
 def assert_all_stopped(pids_file: Path) -> None:

@@ -33,6 +33,8 @@ class Reply:
     # An Event makes the server wait there until the test sets it. While it waits,
     # `FakeServer.is_waiting` is set.
     pieces: list[bytes | threading.Event]
+    # The server waits for this one before it sends anything at all
+    waits_before_start: threading.Event | None = None
 
 
 @dataclass
@@ -85,6 +87,7 @@ class FakeServer:
         omits_final_usage: bool = False,
         overlapping_tool_calls: bool = False,
         cut_off: bool = False,
+        waits_before_start: threading.Event | None = None,
         waits_before_end: threading.Event | None = None,
     ) -> None:
         """Line up an answer. Each string is sent on its own, like a real model does.
@@ -104,7 +107,8 @@ class FakeServer:
           stopped.
         - `cut_off`: the connection closes before the answer is finished.
 
-        With `waits_before_end`, the server waits for this Event after the last part.
+        The server waits for `waits_before_start` before it sends anything, and for
+        `waits_before_end` after the last part.
         """
         if stop_reason is None:
             stop_reason = "tool_use" if tool_calls else "end_turn"
@@ -151,7 +155,9 @@ class FakeServer:
             pieces.pop()
         else:
             pieces += [_sse("message_delta", **last_event), _sse("message_stop")]
-        self._replies.append(Reply(200, "text/event-stream", pieces))
+        self._replies.append(
+            Reply(200, "text/event-stream", pieces, waits_before_start)
+        )
 
     def call_tools(
         self, *calls: tuple[str, dict[str, Any] | str], **options: Any
@@ -171,6 +177,11 @@ class FakeServer:
             return _error_reply(400, "no reply left")
         return self._replies.popleft()
 
+    def _wait_for(self, go_on: threading.Event) -> None:
+        self.is_waiting.set()
+        go_on.wait(timeout=60)
+        self.is_waiting.clear()
+
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
         server = self
 
@@ -183,16 +194,18 @@ class FakeServer:
                     body=json.loads(body),
                 )
                 reply = server._next_reply(request)
-                self.send_response(reply.status)
-                self.send_header("Content-Type", reply.content_type)
-                self.end_headers()
+                if reply.waits_before_start:
+                    server._wait_for(reply.waits_before_start)
                 # gcode hangs up halfway when it is stopped
                 with contextlib.suppress(ConnectionError):
+                    self.send_response(reply.status)
+                    self.send_header("Content-Type", reply.content_type)
+                    # Without this, gcode waits half a second before it asks again
+                    self.send_header("retry-after-ms", "1")
+                    self.end_headers()
                     for piece in reply.pieces:
                         if isinstance(piece, threading.Event):
-                            server.is_waiting.set()
-                            piece.wait(timeout=60)
-                            server.is_waiting.clear()
+                            server._wait_for(piece)
                         else:
                             self.wfile.write(piece)
 

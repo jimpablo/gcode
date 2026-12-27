@@ -4,6 +4,7 @@ import json
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,14 @@ def use_tool(
     result = gcode.run("Go")
     assert result.returncode == 0
     return server.requests[1].body["messages"][-1]["content"]
+
+
+def wait_for_text(path: Path) -> None:
+    """Wait until something is written in the file."""
+    deadline = time.monotonic() + 20
+    while not path.exists() or not path.read_text(encoding="utf-8"):
+        assert time.monotonic() < deadline, f"Nothing was written in {path}"
+        time.sleep(0.01)
 
 
 @pytest.fixture

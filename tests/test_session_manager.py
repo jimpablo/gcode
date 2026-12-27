@@ -4,6 +4,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import signal
 import stat
 import subprocess
@@ -13,8 +14,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from conftest import Gcode, provider, use_tool
+import pytest
+from conftest import Gcode, provider, use_tool, wait_for_text
 from fake_server import FakeServer
+
+# Where the gcode under test comes from
+CHECKOUT = Path(__file__).parents[1]
 
 
 def session_path(gcode: Gcode) -> Path:
@@ -38,6 +43,25 @@ def without_ids(line: dict[str, Any]) -> dict[str, Any]:
         for name, value in line.items()
         if name not in ("id", "parent_id", "timestamp")
     }
+
+
+def without_times(message: dict[str, Any]) -> dict[str, Any]:
+    """Leave out the times, which other tests look at."""
+    times = ("started_at", "duration_ms", "time_to_first_token_ms")
+    return {name: value for name, value in message.items() if name not in times}
+
+
+def git(folder: Path, *args: str) -> str:
+    """Run git without the user's own settings, and return what it prints."""
+    result = subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+        cwd=folder,
+        env={"HOME": str(folder)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
 
 
 def test_saves_every_step_of_a_run(gcode: Gcode, server: FakeServer):
@@ -69,7 +93,9 @@ def test_saves_every_step_of_a_run(gcode: Gcode, server: FakeServer):
         "provider": "fake",
         "model": "team/model",
         "max_tokens": 16384,
-        "gcode": {"version": "0.1.0"},
+        "gcode": {"version": "0.1.0", "commit": git(CHECKOUT, "rev-parse", "HEAD")},
+        # The tests run in a temporary folder, outside any git project
+        "git": None,
     }
     # The model got exactly this, only with other names around it
     request = server.requests[0].body
@@ -88,7 +114,7 @@ def test_saves_every_step_of_a_run(gcode: Gcode, server: FakeServer):
     assert [line["type"] for line in messages] == ["message"] * 4
     user, first_reply, tool_result, last_reply = [line["message"] for line in messages]
     assert user == {"role": "user", "content": "What does hello.py do?"}
-    assert first_reply == {
+    assert without_times(first_reply) == {
         "role": "assistant",
         "content": [
             {
@@ -109,14 +135,18 @@ def test_saves_every_step_of_a_run(gcode: Gcode, server: FakeServer):
         "provider": "fake",
         "api": "anthropic-messages",
         "model": "team/model",
+        "response_model": "fake",
+        "response_id": "msg_fake",
+        "retries": 0,
         "usage": {"input": 10, "output": 5, "cache_read": 0, "cache_write": 0},
         "stop_reason": "toolUse",
         "error_message": None,
     }
     (sent_result,) = server.requests[1].body["messages"][-1]["content"]
-    assert tool_result == {
+    assert without_times(tool_result) == {
         "role": "toolResult",
         "tool_call_id": "call_1",
+        "tool_name": "read",
         "content": sent_result["content"],
         "is_error": False,
     }
@@ -127,6 +157,102 @@ def test_saves_every_step_of_a_run(gcode: Gcode, server: FakeServer):
         "stop_reason": "stop",
         "error": None,
     }
+
+
+def commit_project(gcode: Gcode) -> str:
+    """Make the project folder a git project with one file, and return its commit."""
+    (gcode.project / "hello.py").write_text('print("Hi")\n', encoding="utf-8")
+    git(gcode.project, "init", "-b", "main")
+    git(gcode.project, "add", ".")
+    git(gcode.project, "commit", "-m", "Start")
+    return git(gcode.project, "rev-parse", "HEAD")
+
+
+def run_start_after(gcode: Gcode, server: FakeServer) -> dict[str, Any]:
+    """Let gcode answer one question, and return the first line about its Run."""
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello")
+
+    result = gcode.run("Say hi")
+
+    # Whatever git says, the user does not see it
+    assert result.returncode == 0
+    assert result.stdout == "Hello\n"
+    assert result.stderr == ""
+    return read_session(gcode)[1]
+
+
+@pytest.mark.parametrize(
+    ("changed_file", "dirty"), [(None, False), ("hello.py", True), ("new.py", True)]
+)
+def test_says_which_code_it_worked_on(
+    gcode: Gcode, server: FakeServer, changed_file: str | None, dirty: bool
+):
+    commit = commit_project(gcode)
+    if changed_file:
+        (gcode.project / changed_file).write_text("print()\n", encoding="utf-8")
+    # The change is outside this folder, but in the same project
+    gcode.cwd = gcode.project / "docs"
+    gcode.cwd.mkdir()
+
+    run_start = run_start_after(gcode, server)
+
+    assert run_start["git"] == {"commit": commit, "branch": "main", "dirty": dirty}
+
+
+def test_git_project_without_a_commit(gcode: Gcode, server: FakeServer):
+    git(gcode.project, "init", "-b", "main")
+
+    run_start = run_start_after(gcode, server)
+
+    assert run_start["git"] == {"commit": None, "branch": "main", "dirty": False}
+
+
+def test_git_project_without_a_branch(gcode: Gcode, server: FakeServer):
+    commit = commit_project(gcode)
+    git(gcode.project, "checkout", "--detach")
+
+    run_start = run_start_after(gcode, server)
+
+    assert run_start["git"] == {"commit": commit, "branch": None, "dirty": False}
+
+
+def test_works_without_git_on_the_computer(gcode: Gcode, server: FakeServer):
+    commit_project(gcode)
+    # Nothing can be found here
+    gcode.env["PATH"] = str(gcode.home)
+
+    run_start = run_start_after(gcode, server)
+
+    assert run_start["git"] is None
+    assert run_start["gcode"] == {"version": "0.1.0", "commit": None}
+
+
+def test_knows_its_own_commit_inside_a_git_hook(gcode: Gcode, server: FakeServer):
+    commit = commit_project(gcode)
+    # git sets this for the programs that it starts
+    gcode.env["GIT_DIR"] = str(gcode.project / ".git")
+
+    run_start = run_start_after(gcode, server)
+
+    assert run_start["git"]["commit"] == commit
+    assert run_start["gcode"]["commit"] == git(CHECKOUT, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("folder", [".venv/lib/python3.14/site-packages", "vendor"])
+def test_commit_of_another_project_is_not_its_own(
+    gcode: Gcode, server: FakeServer, folder: str
+):
+    shutil.copytree(CHECKOUT / "src" / "gcode", gcode.project / folder / "gcode")
+    commit = commit_project(gcode)
+    # Python looks here first
+    gcode.env["PYTHONPATH"] = str(gcode.project / folder)
+    gcode.env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+    run_start = run_start_after(gcode, server)
+
+    assert run_start["git"] == {"commit": commit, "branch": "main", "dirty": False}
+    assert run_start["gcode"] == {"version": "0.1.0", "commit": None}
 
 
 def test_each_line_names_the_line_before(gcode: Gcode, server: FakeServer):
@@ -176,6 +302,56 @@ def test_reply_is_saved_before_its_tools_run(gcode: Gcode, server: FakeServer):
     last_line = json.loads(tool_result["content"])
     assert last_line["message"]["role"] == "assistant"
     assert last_line["message"]["content"][0]["arguments"] == {"command": command}
+
+
+def saved_tool_results(gcode: Gcode) -> list[dict[str, Any]]:
+    """Return the Tool Results in the only Session."""
+    messages = [
+        line["message"] for line in read_session(gcode) if line["type"] == "message"
+    ]
+    return [message for message in messages if message["role"] == "toolResult"]
+
+
+def test_says_how_long_each_tool_took(gcode: Gcode, server: FakeServer):
+    before = datetime.now().astimezone()
+
+    use_tool(
+        gcode,
+        server,
+        "bash",
+        {"command": "sleep 0.2"},
+        # A tool that fails took its time too
+        {"command": "sleep 0.1; exit 1"},
+    )
+
+    worked, failed = saved_tool_results(gcode)
+    assert worked["tool_name"] == failed["tool_name"] == "bash"
+    assert [worked["is_error"], failed["is_error"]] == [False, True]
+    assert worked["duration_ms"] >= 200
+    assert failed["duration_ms"] >= 100
+    # The file has milliseconds
+    first_start = datetime.fromisoformat(worked["started_at"])
+    second_start = datetime.fromisoformat(failed["started_at"])
+    assert before - timedelta(milliseconds=1) <= first_start
+    assert first_start + timedelta(milliseconds=199) <= second_start
+
+
+def test_says_how_long_a_stopped_tool_took(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    command = "sleep 0.2; echo yes > running; sleep 60"
+    server.call_tools(("bash", {"command": command}), ("bash", {"command": command}))
+
+    process = gcode.start("Go")
+    wait_for_text(gcode.project / "running")
+    process.send_signal(signal.SIGINT)
+    process.communicate(timeout=20)
+
+    stopped, never_started = saved_tool_results(gcode)
+    assert stopped["tool_name"] == never_started["tool_name"] == "bash"
+    assert stopped["started_at"]
+    assert stopped["duration_ms"] >= 200
+    assert never_started["started_at"] is None
+    assert never_started["duration_ms"] is None
 
 
 def test_says_that_the_answer_got_too_long(gcode: Gcode, server: FakeServer):

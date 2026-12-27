@@ -12,7 +12,6 @@ from gcode.agent.types import (
     AgentEvent,
     AgentTool,
     BeforeToolCall,
-    MessageStartEvent,
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
     ToolExecutionUpdateEvent,
@@ -22,10 +21,10 @@ from gcode.ai.types import (
     AssistantMessage,
     AssistantMessageEvent,
     Context,
+    Message,
     Model,
     TextContent,
     ToolCall,
-    ToolResultMessage,
     UserMessage,
 )
 
@@ -110,6 +109,12 @@ def last_reply(agent: Agent) -> AssistantMessage:
     message = agent.messages[-1]
     assert message.role == "assistant"
     return message
+
+
+def outcome(message: Message) -> tuple[str, str, bool]:
+    """Return the id, text and is_error of a Tool Result. Its times always differ."""
+    assert message.role == "toolResult"
+    return message.tool_call_id, message.content, message.is_error
 
 
 def describe(event: AgentEvent) -> str:
@@ -245,10 +250,10 @@ def test_run_with_a_tool_reports_agent_events_in_order(faux: Faux):
             tool_call_id="call_1", tool_name="echo", result="Hello", is_error=False
         ),
     ]
-    tool_result = ToolResultMessage(
-        tool_call_id="call_1", content="Hello", is_error=False
-    )
-    assert events[9] == MessageStartEvent(message=tool_result)
+    result_start = events[9]
+    assert result_start.type == "message_start"
+    tool_result = result_start.message
+    assert outcome(tool_result) == ("call_1", "Hello", False)
     first_turn_end = events[11]
     assert first_turn_end.type == "turn_end"
     assert first_turn_end.tool_results == [tool_result]
@@ -305,9 +310,7 @@ def test_model_hears_about_a_tool_that_fails(faux: Faux, error: Exception, reaso
         tool_call_id="call_1", tool_name="echo", result=reason, is_error=True
     )
     assert end_event in events
-    assert faux.contexts[1].messages[-1] == ToolResultMessage(
-        tool_call_id="call_1", content=reason, is_error=True
-    )
+    assert outcome(faux.contexts[1].messages[-1]) == ("call_1", reason, True)
     assert events[-1].type == "agent_end"
 
 
@@ -334,9 +337,7 @@ def test_run_goes_on_after_a_bad_tool_call(
     assert bad.role == "toolResult"
     assert bad.is_error is True
     assert reason in bad.content
-    assert good == ToolResultMessage(
-        tool_call_id="call_2", content="Hello", is_error=False
-    )
+    assert outcome(good) == ("call_2", "Hello", False)
     assert_complete(events)
 
 
@@ -386,9 +387,7 @@ def test_before_tool_call_can_block_a_tool(
     assert blocked.role == "toolResult"
     assert blocked.is_error is True
     assert "Hands off!" in blocked.content
-    assert allowed == ToolResultMessage(
-        tool_call_id="call_2", content="Hello", is_error=False
-    )
+    assert outcome(allowed) == ("call_2", "Hello", False)
     assert_complete(events)
 
 
@@ -439,10 +438,9 @@ def test_tool_calls_run_one_after_another(faux: Faux):
     run(Agent(faux.stream, "", [echo_tool(echo)]), "Go", faux)
 
     assert steps == ["start first", "end first", "start second", "end second"]
-    assert faux.contexts[1].messages[-2:] == [
-        ToolResultMessage(tool_call_id="call_1", content="first", is_error=False),
-        ToolResultMessage(tool_call_id="call_2", content="second", is_error=False),
-    ]
+    first, second = faux.contexts[1].messages[-2:]
+    assert outcome(first) == ("call_1", "first", False)
+    assert outcome(second) == ("call_2", "second", False)
 
 
 def test_model_gets_the_system_prompt_and_the_tools(faux: Faux):
@@ -529,14 +527,9 @@ def test_abort_stops_the_tool_and_all_that_should_follow(faux: Faux):
         "turn_end",
         "agent_end",
     ]
-    assert agent.messages[2:4] == [
-        ToolResultMessage(
-            tool_call_id="call_1", content="Operation aborted", is_error=True
-        ),
-        ToolResultMessage(
-            tool_call_id="call_2", content="Operation aborted", is_error=True
-        ),
-    ]
+    first, second = agent.messages[2:4]
+    assert outcome(first) == ("call_1", "Operation aborted", True)
+    assert outcome(second) == ("call_2", "Operation aborted", True)
     # The reply that asked for the tools was complete. An empty one records the abort.
     reply = last_reply(agent)
     assert reply.stop_reason == "aborted"

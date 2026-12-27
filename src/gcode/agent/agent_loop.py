@@ -3,6 +3,8 @@
 import asyncio
 from collections.abc import Sequence
 
+from pydantic import BaseModel
+
 from gcode.agent.types import (
     AgentEndEvent,
     AgentEventSink,
@@ -16,10 +18,10 @@ from gcode.agent.types import (
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
     ToolExecutionUpdateEvent,
-    ToolUpdateCallback,
     TurnEndEvent,
     TurnStartEvent,
 )
+from gcode.ai.stopwatch import Stopwatch
 from gcode.ai.types import (
     AssistantMessage,
     Context,
@@ -83,7 +85,7 @@ async def _ask_model(
     model: Model, context: Context, stream: StreamFn, emit: AgentEventSink
 ) -> AssistantMessage:
     """Get one reply from the model, and report it while it arrives."""
-    # Stays empty when the Run is aborted before anything arrives
+    # Stays empty when the Run is aborted before the model is asked
     reply = AssistantMessage(provider=model.provider, api=model.api, model=model.id)
     started = False
     try:
@@ -139,8 +141,11 @@ async def _handle_tool_call(
             )
         )
 
+    stopwatch = None
     try:
-        result = await _run_tool(call, reply, tools, before_tool_call, on_update)
+        tool, arguments = await _prepare_tool(call, reply, tools, before_tool_call)
+        stopwatch = Stopwatch()
+        result = await tool.execute(arguments, on_update)
         is_error = False
     except asyncio.CancelledError:
         # The tool has cleaned up by now, or it has not even started
@@ -151,25 +156,29 @@ async def _handle_tool_call(
         # Some errors have no message, so their name has to do.
         result = str(error) or type(error).__name__
         is_error = True
+    message = ToolResultMessage(
+        tool_call_id=call.id, tool_name=call.name, content=result, is_error=is_error
+    )
+    if stopwatch:
+        message.started_at = stopwatch.started_at
+        message.duration_ms = stopwatch.elapsed_ms()
     emit(
         ToolExecutionEndEvent(
             tool_call_id=call.id, tool_name=call.name, result=result, is_error=is_error
         )
     )
-    message = ToolResultMessage(tool_call_id=call.id, content=result, is_error=is_error)
     emit(MessageStartEvent(message=message))
     emit(MessageEndEvent(message=message))
     return message
 
 
-async def _run_tool(
+async def _prepare_tool(
     call: ToolCall,
     reply: AssistantMessage,
     tools: Sequence[AgentTool],
     before_tool_call: BeforeToolCall | None,
-    on_update: ToolUpdateCallback,
-) -> str:
-    """Run the tool, unless something is wrong with the call or it is blocked."""
+) -> tuple[AgentTool, BaseModel]:
+    """Find the tool and its arguments. Raise an error when it must not run."""
     _raise_if_aborted()
     if reply.stop_reason == "length":
         # Even arguments that look fine may miss their end
@@ -187,7 +196,7 @@ async def _run_tool(
         _raise_if_aborted()
         if reason is not None:
             raise PermissionError(f"Tool {call.name} was blocked: {reason}")
-    return await tool.execute(arguments, on_update)
+    return tool, arguments
 
 
 def _raise_if_aborted() -> None:

@@ -18,6 +18,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from gcode.ai.types import Message, Model, StopReason, Tool
+from gcode.coding_agent.git_info import GitInfo, read_gcode_commit, read_git_info
 from gcode.coding_agent.paths import gcode_home
 
 # Raise it only when an older gcode would read the file wrongly
@@ -57,6 +58,8 @@ class GcodeInfo(BaseModel):
     """Which gcode was running."""
 
     version: str
+    # None when gcode does not run from its own git checkout
+    commit: str | None
 
 
 class RunStartEntry(SessionEntry):
@@ -66,6 +69,8 @@ class RunStartEntry(SessionEntry):
     model: str
     max_tokens: int
     gcode: GcodeInfo
+    # The project that gcode works in. None when it is not in git.
+    git: GitInfo | None
 
 
 class SavedTool(BaseModel):
@@ -123,7 +128,8 @@ class SessionManager:
                 provider=model.provider,
                 model=model.id,
                 max_tokens=model.max_tokens,
-                gcode=GcodeInfo(version=version("gcode")),
+                gcode=GcodeInfo(version=version("gcode"), commit=read_gcode_commit()),
+                git=read_git_info(self._cwd),
             )
         )
         saved_tools = [
@@ -184,7 +190,9 @@ def _create_file(cwd: Path) -> Path:
 
 
 def _write_line(path: Path, line: SessionHeader | SessionEntry) -> None:
-    text = json.dumps(line.model_dump(), ensure_ascii=False) + "\n"
+    fields = line.model_dump()
+    # JSON has no type for a time, so `default` writes it as text
+    text = json.dumps(fields, ensure_ascii=False, default=_format_time) + "\n"
     # A prompt or a reply can have a piece that is not valid text, such as a stray byte
     # or half an emoji. JSON has a way to write it: \udcff
     data = text.encode(errors="backslashreplace")
