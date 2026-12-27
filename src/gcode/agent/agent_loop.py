@@ -1,7 +1,7 @@
 """The loop that carries out one Run. It keeps nothing between Runs."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from gcode.agent.types import (
     AgentEndEvent,
@@ -40,6 +40,7 @@ async def run_agent_loop(
     tools: Sequence[AgentTool],
     before_tool_call: BeforeToolCall | None,
     emit: AgentEventSink,
+    take_steering: Callable[[], list[UserMessage]] = list,  # PROTOTYPE
 ) -> None:
     """Answer the prompt. `history` holds the messages from earlier Runs.
 
@@ -72,9 +73,15 @@ async def run_agent_loop(
             )
         emit(TurnEndEvent(message=reply, tool_results=tool_results))
         new_messages += [reply, *tool_results]
-        if not tool_results:
+        # PROTOTYPE: messages the user sent during this Turn
+        steering = [] if reply.failed else take_steering()
+        if not tool_results and not steering:
             break
         emit(TurnStartEvent())
+        for message in steering:
+            emit(MessageStartEvent(message=message))
+            emit(MessageEndEvent(message=message))
+        new_messages += steering
 
     emit(AgentEndEvent(messages=new_messages))
 

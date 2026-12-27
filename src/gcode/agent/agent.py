@@ -23,6 +23,7 @@ class Agent:
         self._tools = tools
         self._before_tool_call = before_tool_call
         self._run: asyncio.Task[None] | None = None
+        self._steering: list[UserMessage] = []  # PROTOTYPE
 
     async def prompt(self, text: str, model: Model) -> AsyncIterator[AgentEvent]:
         """Start a Run, and report everything that happens in it."""
@@ -45,6 +46,7 @@ class Agent:
                 self._tools,
                 self._before_tool_call,
                 emit,
+                self.take_steering,
             ),
             # Begin right now. A task that is cancelled before it has begun does
             # nothing at all, so the Run would not even report its end.
@@ -64,6 +66,15 @@ class Agent:
             # interrupts the cleanup after an abort.
             run.cancel()
             await asyncio.wait([run])
+
+    # PROTOTYPE
+    def steer(self, text: str) -> None:
+        self._steering.append(UserMessage(content=text))
+
+    # PROTOTYPE
+    def take_steering(self) -> list[UserMessage]:
+        taken, self._steering = self._steering, []
+        return taken
 
     def abort(self) -> None:
         """Stop the current Run, if there is one. It still ends with `agent_end`."""
