@@ -336,6 +336,17 @@ def test_api_key_is_not_in_it(gcode: Gcode, server: FakeServer):
     assert "key-from-env" not in text
 
 
+def test_api_key_in_an_error_is_not_saved(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.fail(401, "Incorrect API key provided: test-key")
+
+    result = gcode.run("Say hi")
+
+    assert "Incorrect API key provided: " in result.stderr
+    assert "test-key" not in result.stderr
+    assert "test-key" not in session_path(gcode).read_text(encoding="utf-8")
+
+
 def test_text_stays_readable(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     server.say("好的")

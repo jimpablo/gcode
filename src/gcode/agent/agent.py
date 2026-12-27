@@ -1,7 +1,7 @@
 """The Agent remembers the conversation and starts Runs."""
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 
 from gcode.agent.agent_loop import run_agent_loop
 from gcode.agent.types import (
@@ -23,10 +23,12 @@ class Agent:
         tools: Sequence[AgentTool],
         before_tool_call: BeforeToolCall | None = None,
         on_event: AgentEventSink | None = None,
+        on_crash: Callable[[Exception], None] | None = None,
     ) -> None:
-        """`on_event` gets every Agent Event at the moment it happens.
+        """`on_event` gets every Agent Event, and `on_crash` the error of a broken loop.
 
-        It gets them all, even when the reader of the Run is slow or leaves early.
+        Both are called at the moment it happens. So they miss nothing, even when the
+        reader of the Run is slow or leaves early.
         """
         self.messages: list[Message] = []
         self._stream = stream
@@ -34,6 +36,7 @@ class Agent:
         self._tools = tools
         self._before_tool_call = before_tool_call
         self._on_event = on_event
+        self._on_crash = on_crash
         self._run: asyncio.Task[None] | None = None
 
     async def prompt(self, text: str, model: Model) -> AsyncIterator[AgentEvent]:
@@ -50,16 +53,7 @@ class Agent:
             events.put_nowait(event)
 
         run = asyncio.create_task(
-            run_agent_loop(
-                UserMessage(content=text),
-                self.messages,
-                model,
-                self._stream,
-                self._system_prompt,
-                self._tools,
-                self._before_tool_call,
-                emit,
-            ),
+            self._run_loop(UserMessage(content=text), model, emit),
             # Begin right now. A task that is cancelled before it has begun does
             # nothing at all, so the Run would not even report its end.
             eager_start=True,
@@ -78,6 +72,25 @@ class Agent:
             # interrupts the cleanup after an abort.
             run.cancel()
             await asyncio.wait([run])
+
+    async def _run_loop(
+        self, prompt: UserMessage, model: Model, emit: AgentEventSink
+    ) -> None:
+        try:
+            await run_agent_loop(
+                prompt,
+                self.messages,
+                model,
+                self._stream,
+                self._system_prompt,
+                self._tools,
+                self._before_tool_call,
+                emit,
+            )
+        except Exception as error:
+            if self._on_crash:
+                self._on_crash(error)
+            raise
 
     def abort(self) -> None:
         """Stop the current Run, if there is one. It still ends with `agent_end`."""

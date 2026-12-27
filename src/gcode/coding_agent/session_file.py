@@ -83,6 +83,9 @@ class SessionFile:
 
     def save_crash(self, error: Exception) -> None:
         """End the Run after a bug in gcode. No Agent Event tells about that."""
+        if isinstance(error, SessionError):
+            # Not a bug, and nothing more can be saved
+            return
         # The message alone, such as 'id', does not help to find a bug
         text = "".join(traceback.format_exception(error))
         self._add("run_end", stop_reason="crashed", error=text)
@@ -134,7 +137,8 @@ def _create_file(cwd: Path) -> Path:
 
 def _write_line(path: Path, line: dict[str, Any]) -> None:
     text = json.dumps(line, ensure_ascii=False) + "\n"
-    # A prompt can have a byte that is not text. JSON has a way to write it: \udcff
+    # A prompt or a reply can have a piece that is not valid text, such as a stray byte
+    # or half an emoji. JSON has a way to write it: \udcff
     data = text.encode(errors="backslashreplace")
     try:
         # Unlike open(path, "ab"), this does not create the file again when somebody has

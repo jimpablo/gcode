@@ -666,7 +666,7 @@ def test_on_event_does_not_wait_for_the_reader(faux: Faux):
         events = []
         async with asyncio.timeout(5):
             async for event in agent.prompt("Go", faux.model):
-                # It has always seen the event before the reader does
+                # It has always seen the Agent Event before the reader does
                 assert event in reported
                 events.append(event)
                 # Look at the next one only when the Run is over
@@ -691,3 +691,29 @@ def test_on_event_gets_everything_when_the_reader_leaves(faux: Faux):
 
     assert_complete(reported)
     assert last_reply(agent).stop_reason == "aborted"
+
+
+def test_on_crash_does_not_need_a_reader(faux: Faux):
+    crashes: list[Exception] = []
+    # The Agent asks for a reply that nobody lined up
+    agent = Agent(faux.stream, "", [], on_crash=crashes.append)
+
+    async def leave_at_once() -> None:
+        async for _ in agent.prompt("Go", faux.model):
+            break
+        await asyncio.sleep(0.01)
+        assert len(crashes) == 1
+
+    asyncio.run(leave_at_once())
+
+    assert isinstance(crashes[0], AssertionError)
+
+
+def test_on_crash_is_not_for_an_abort(faux: Faux):
+    crashes: list[Exception] = []
+    faux.get_stuck("Hel")
+    agent = Agent(faux.stream, "", [], on_crash=crashes.append)
+
+    run_and_abort(agent, faux, "message_update")
+
+    assert crashes == []
