@@ -170,8 +170,7 @@ def test_empty_file_is_not_an_error(gcode: Gcode, server: FakeServer):
 
 
 def test_reads_files_outside_the_project(gcode: Gcode, server: FakeServer):
-    gcode.env["HOME"] = str(gcode.settings)
-    notes = gcode.settings / "notes.txt"
+    notes = gcode.home / "notes.txt"
     notes.write_text("I am home", encoding="utf-8")
 
     from_home, absolute = read(

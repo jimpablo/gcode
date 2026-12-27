@@ -31,16 +31,25 @@ def provider(server: FakeServer, *model_ids: str) -> dict[str, Any]:
 
 
 class Gcode:
-    """Runs the real gcode command in its own project folder, with its own settings."""
+    """Runs the real gcode command in its own project folder, home and settings."""
 
     def __init__(self, folder: Path) -> None:
         self.processes: list[subprocess.Popen[str]] = []
         self.settings = folder / "settings"
+        self.home = folder / "home"
         self.project = folder / "project"
         self.settings.mkdir()
+        self.home.mkdir()
         self.project.mkdir()
-        # A clean environment: no real keys, and no proxy on the way to the fake server
-        self.env = {"GCODE_HOME": str(self.settings), "NO_PROXY": "127.0.0.1"}
+        # Where gcode starts. A test can pick a subfolder.
+        self.cwd = self.project
+        # A clean environment: no real keys, no personal files, and no proxy on the way
+        # to the fake server
+        self.env = {
+            "GCODE_HOME": str(self.settings),
+            "HOME": str(self.home),
+            "NO_PROXY": "127.0.0.1",
+        }
 
     def write_models(self, providers: dict[str, Any]) -> None:
         text = json.dumps({"providers": providers})
@@ -49,7 +58,7 @@ class Gcode:
     def start(self, *args: str) -> subprocess.Popen[str]:
         process = subprocess.Popen(
             [GCODE, *args],
-            cwd=self.project,
+            cwd=self.cwd,
             env=self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

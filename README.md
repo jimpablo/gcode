@@ -42,6 +42,8 @@ gcode models                                       # list your models
 gcode -h                                           # show all options
 ```
 
+gcode follows the rules in your project's `AGENTS.md`, or in `CLAUDE.md` if there is no `AGENTS.md`. Rules for all your projects go in `~/.agents/AGENTS.md`.
+
 **gcode does not ask before it changes a file or runs a command.** Try it in a practice folder first.
 
 ## Develop
