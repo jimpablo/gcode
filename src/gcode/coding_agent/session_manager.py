@@ -6,6 +6,7 @@ last one, a MessageEntry for each message, and a RunEndEntry.
 """
 
 import json
+import os
 import platform
 import secrets
 from collections.abc import Sequence
@@ -203,11 +204,12 @@ def _find_last_session(cwd: Path) -> tuple[Path, list[bytes]]:
     paths = list(_session_folder(cwd).glob("*.jsonl"))
     paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in paths:
-        lines = path.read_bytes().splitlines()
-        # The first message is in line 4. When the disk is full right at the start, there
-        # is a file without one.
-        if len(lines) < 4:
+        data = path.read_bytes()
+        # The first message is in line 4. When gcode is killed, or the disk is full, right
+        # at the start, there is a file without one.
+        if data.count(b"\n") < 4:
             continue
+        lines = data.splitlines()
         header = json.loads(lines[0])
         # Another folder can have the same name here, see _session_folder
         if header["cwd"] != str(cwd):
@@ -228,6 +230,11 @@ def _read_entries(path: Path, lines: list[bytes]) -> list[SessionEntry]:
     for number, line in enumerate(lines[1:], start=2):
         try:
             fields = json.loads(line)
+        except ValueError:
+            # Cut off, because gcode was killed or the disk was full. The next line does
+            # not name this one as its parent, so the way back does not need it.
+            continue
+        try:
             # Of a line that only a later gcode knows, this keeps the `id`
             entry_class = ENTRY_CLASSES.get(fields.get("type"), SessionEntry)
             entry = entry_class.model_validate(fields)
@@ -238,6 +245,8 @@ def _read_entries(path: Path, lines: list[bytes]) -> list[SessionEntry]:
     way_back = []
     next_id: str | None = next(reversed(entries))
     while next_id is not None:
+        if next_id not in entries:
+            raise SessionError(f"Cannot read the line with the id {next_id} of {path}")
         entry = entries[next_id]
         way_back.append(entry)
         next_id = entry.parent_id
@@ -285,7 +294,12 @@ def _write_line(path: Path, line: SessionHeader | SessionEntry) -> None:
     # or half an emoji. JSON has a way to write it: \udcff
     data = text.encode(errors="backslashreplace")
     try:
-        with path.open("ab") as file:
+        with path.open("a+b") as file:
+            # The last line may be cut off. Then start on a line of its own.
+            if file.tell() > 0:
+                file.seek(-1, os.SEEK_END)
+                if file.read(1) != b"\n":
+                    data = b"\n" + data
             file.write(data)
     except OSError as error:
         raise SessionError(f"Cannot save the Session in {path}: {error}") from error

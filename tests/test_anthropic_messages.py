@@ -414,7 +414,8 @@ def test_reply_records_that_it_got_too_long(server: FakeServer):
 
 
 def test_next_run_leaves_a_failed_reply_out(server: FakeServer):
-    server.say("Hel", cut_off=True)
+    # Its Tool Call never ran, so the model hears nothing about it either
+    server.say("Hel", tool_calls=[("read", {"path": "hello.py"})], cut_off=True)
     server.say("Hello")
 
     ask(server, "Say hi", "Try again")
@@ -448,6 +449,32 @@ def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
         {"role": "user", "content": "Say hi"},
         {"role": "user", "content": "Try again"},
     ]
+
+
+def test_next_run_goes_on_after_a_crash_in_a_tool_call(server: FakeServer):
+    server.call_tools(("read", {"path": "hello.py"}))
+    server.say("Hello")
+    agent = Agent(stream, "", [])
+
+    def broken_screen(event: AgentEvent) -> None:
+        if event.type == "tool_execution_end":
+            raise KeyError("oops")
+
+    async def run_twice() -> None:
+        agent.subscribe(broken_screen)
+        await agent.prompt("Read hello.py", fake_model(server))
+        await agent.prompt("Go on", fake_model(server))
+
+    asyncio.run(run_twice())
+
+    prompt, reply, tool_results, next_prompt = server.requests[1].body["messages"]
+    assert prompt["content"] == "Read hello.py"
+    assert reply["content"][0]["id"] == "call_1"
+    (tool_result,) = tool_results["content"]
+    assert tool_result["tool_use_id"] == "call_1"
+    assert tool_result["is_error"] is True
+    assert "may have partly run" in tool_result["content"]
+    assert next_prompt["content"] == "Go on"
 
 
 def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):

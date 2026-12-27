@@ -1,8 +1,10 @@
 """Go on with a Session: run the real gcode again, and look at what the model gets."""
 
 import json
+import os
 import signal
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -123,8 +125,9 @@ def test_session_without_a_message_is_not_used(gcode: Gcode, server: FakeServer)
     server.say("Hello")
     gcode.run("Say hi")
     path = session_path(gcode)
-    header, run_start, context = path.read_bytes().splitlines(keepends=True)[:3]
-    # What can be left when the disk is full right at the start
+    lines = path.read_bytes().splitlines(keepends=True)
+    header, run_start, context, message = lines[:4]
+    # What can be left when gcode is killed, or the disk is full, right at the start
     leftovers = [
         b"",
         header[:50],
@@ -133,6 +136,7 @@ def test_session_without_a_message_is_not_used(gcode: Gcode, server: FakeServer)
         header + run_start,
         header + run_start + context[:50],
         header + run_start + context,
+        header + run_start + context + message[:50],
     ]
     for number, data in enumerate(leftovers):
         path.with_name(f"leftover-{number}.jsonl").write_bytes(data)
@@ -269,6 +273,12 @@ def test_refuses_a_session_that_it_cannot_go_on_with(gcode: Gcode, server: FakeS
     write_session(path, [*lines[:3], broken, *lines[4:]])
     refuse(f"line 4 of {path}")
 
+    # Not the last line, so the ones after it cannot do without it
+    write_session(path, lines)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('"message": {', "", 1), encoding="utf-8")
+    refuse(lines[3]["id"])
+
     write_session(path, lines)
     gcode.write_models({"fake": provider(server, "other")})
     refuse("fake/model")
@@ -305,6 +315,114 @@ def test_goes_on_after_ctrl_c(gcode: Gcode, server: FakeServer):
     assert reply["content"][0]["input"] == {"command": command}
     assert tool_result["content"][0]["content"] == "Operation aborted"
     assert next_prompt["content"] == "Go on"
+
+
+def test_goes_on_after_a_kill_while_the_model_answers(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    never_sent = threading.Event()
+    server.call_tools(("bash", {"command": "echo one"}))
+    server.say(
+        "Let me",
+        tool_calls=[("bash", {"command": "touch two"})],
+        waits_before_end=never_sent,
+    )
+    process = gcode.start("Do two things")
+    assert server.is_waiting.wait(timeout=20)
+    process.kill()
+    process.communicate(timeout=20)
+    never_sent.set()
+
+    server.say("Hello")
+    result = gcode.run("--continue", "Go on")
+
+    assert result.stdout == "Hello\n"
+    assert not (gcode.project / "two").exists()
+    # Only the reply that was on its way is lost
+    assert server.requests[2].body["messages"] == [
+        *server.requests[1].body["messages"],
+        {"role": "user", "content": "Go on"},
+    ]
+
+
+def test_goes_on_after_a_kill_while_a_command_runs(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    started = gcode.project / "started"
+    server.call_tools(
+        ("bash", {"command": "echo one"}),
+        # A kill leaves the command alone. With `exec` it has only this one process.
+        ("bash", {"command": "echo $$ >> started; exec sleep 60"}),
+        ("write", {"path": "three.txt", "content": "Hi"}),
+    )
+    process = gcode.start("Do three things")
+    wait_for_text(started)
+    process.kill()
+    process.communicate(timeout=20)
+    os.kill(int(started.read_text(encoding="utf-8")), signal.SIGKILL)
+
+    server.say("Hello")
+    result = gcode.run("--continue", "Go on")
+    server.say("Bye")
+    gcode.run("--continue", "Thanks")
+
+    assert result.stdout == "Hello\n"
+    # Neither of the two ran again
+    assert len(started.read_text(encoding="utf-8").splitlines()) == 1
+    assert not (gcode.project / "three.txt").exists()
+    interrupted = (
+        "gcode was stopped before this tool finished. It may have partly run. "
+        "Check what it has done before you run it again."
+    )
+    for request in server.requests[1:]:
+        _, reply, tool_results, next_prompt = request.body["messages"][:4]
+        assert len(reply["content"]) == 3
+        assert [
+            (part["tool_use_id"], part["content"], part["is_error"])
+            for part in tool_results["content"]
+        ] == [
+            ("call_1", "one", False),
+            ("call_2", interrupted, True),
+            ("call_3", interrupted, True),
+        ]
+        assert next_prompt["content"] == "Go on"
+    # The file only holds what really happened
+    messages = [line["message"] for line in read_session(gcode) if "message" in line]
+    assert [message["role"] for message in messages] == [
+        "user",
+        "assistant",
+        "toolResult",
+        *["user", "assistant"] * 2,
+    ]
+
+
+def test_skips_a_line_that_was_cut_off(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello")
+    gcode.run("Say hi")
+    server.say("你好")
+    gcode.run("--continue", "In Chinese")
+    path = session_path(gcode)
+    # In the middle of the last reply, and even in the middle of a character
+    saved = path.read_bytes()
+    cut_off = saved[: saved.index("好".encode()) + 1]
+    path.write_bytes(cut_off)
+
+    server.say("Hello again")
+    result = gcode.run("--continue", "Go on")
+    server.say("Bye")
+    gcode.run("--continue", "Thanks")
+
+    assert result.stdout == "Hello again\n"
+    assert asked(server) == ["Say hi", "In Chinese", "Go on", "Thanks"]
+    # Reading changed nothing, and the next line does not stick to the broken one
+    after = path.read_bytes()
+    assert after.startswith(cut_off + b"\n")
+    new_lines = after.removeprefix(cut_off + b"\n").splitlines()
+    assert [json.loads(line)["type"] for line in new_lines] == [
+        "run_start",
+        "message",
+        "message",
+        "run_end",
+    ] * 2
 
 
 def test_goes_on_with_a_file_of_version_1(gcode: Gcode, server: FakeServer):

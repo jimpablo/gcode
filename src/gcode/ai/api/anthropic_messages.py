@@ -41,6 +41,7 @@ from gcode.ai.types import (
     ThinkingDeltaEvent,
     Tool,
     ToolCall,
+    ToolResultMessage,
     Usage,
 )
 
@@ -235,7 +236,7 @@ def _to_api_tool(tool: Tool) -> ToolParam:
 def _to_api_messages(messages: list[Message], model: Model) -> list[MessageParam]:
     result: list[MessageParam] = []
     tool_results: list[ToolResultBlockParam] = []
-    for message in messages:
+    for message in _add_missing_results(messages):
         if message.role == "toolResult":
             # All Tool Results of one reply go into the same message. The first one
             # adds the message, and the others only join its list.
@@ -268,6 +269,41 @@ def _to_api_messages(messages: list[Message], model: Model) -> list[MessageParam
                 content.append(_to_api_content(part))
             if content:
                 result.append({"role": "assistant", "content": content})
+    return result
+
+
+def _add_missing_results(messages: list[Message]) -> list[Message]:
+    """Make up a Tool Result for each Tool Call that has none.
+
+    That happens when gcode was killed, or broke, before the tool had finished. Without
+    a result the Provider refuses the request.
+    """
+    result: list[Message] = []
+    unanswered: dict[str, ToolCall] = {}
+    for message in messages:
+        if message.role == "toolResult":
+            unanswered.pop(message.tool_call_id, None)
+        else:
+            # The Tool Results come right after the reply, so there are no more of them
+            for call in unanswered.values():
+                result.append(
+                    ToolResultMessage(
+                        tool_call_id=call.id,
+                        tool_name=call.name,
+                        content=(
+                            "gcode was stopped before this tool finished. It may have "
+                            "partly run. Check what it has done before you run it "
+                            "again."
+                        ),
+                        is_error=True,
+                    )
+                )
+            unanswered = {}
+            if message.role == "assistant" and not message.failed:
+                unanswered = {
+                    part.id: part for part in message.content if part.type == "toolCall"
+                }
+        result.append(message)
     return result
 
 
