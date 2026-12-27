@@ -29,7 +29,7 @@ class AgentSession:
             create_read_tool(cwd),
             create_write_tool(cwd),
             create_edit_tool(cwd),
-            create_bash_tool(cwd),
+            create_bash_tool(cwd, session_manager.create_output_file),
         ]
         context_files = load_context_files(cwd)
         self._system_prompt = build_system_prompt(self._tools, cwd, context_files)

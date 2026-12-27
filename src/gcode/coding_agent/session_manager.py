@@ -6,6 +6,9 @@ last one, a MessageEntry for each message, and a RunEndEntry.
 
 A line can be cut off when gcode is killed or the disk is full. It stays in the file, and
 everyone who reads the file skips it.
+
+Output of a command that is too long for the model goes into files of its own. They are in
+a folder beside the Session, with the same name but without .jsonl.
 """
 
 import json
@@ -16,7 +19,8 @@ from collections.abc import Sequence
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Literal, Self
+from tempfile import NamedTemporaryFile
+from typing import IO, Any, Literal, Self
 
 from pydantic import BaseModel, Field
 
@@ -187,6 +191,17 @@ class SessionManager:
         """Write down how the Run ended."""
         self._add(
             RunEndEntry(parent_id=self._last_id, stop_reason=stop_reason, error=error)
+        )
+
+    def create_output_file(self) -> IO[bytes]:
+        """Open a new file beside the Session. It is for output that is too long."""
+        assert self._path is not None
+        folder = self._path.with_suffix("")
+        folder.mkdir(mode=0o700, exist_ok=True)
+        # Not temporary: with delete=False the file stays. This finds a name that is not
+        # taken yet.
+        return NamedTemporaryFile(
+            prefix="output-", suffix=".log", dir=folder, delete=False
         )
 
     def _add(self, entry: SessionEntry) -> None:

@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO
 
@@ -26,12 +27,17 @@ class BashArguments(BaseModel):
     )
 
 
-def create_bash_tool(cwd: Path) -> ToolDefinition:
-    """Make a bash tool. Every command starts in `cwd`."""
+def create_bash_tool(
+    cwd: Path, create_output_file: Callable[[], IO[bytes]]
+) -> ToolDefinition:
+    """Make a bash tool. Every command starts in `cwd`.
+
+    Output that is too long for the model goes into a file from `create_output_file`.
+    """
 
     async def execute(arguments: BashArguments, _: ToolUpdateCallback) -> str:
         problem = ""
-        with CommandOutput() as output:
+        with CommandOutput(create_output_file) as output:
             try:
                 exit_code = await _run_command(arguments, cwd, output)
                 if exit_code != 0:

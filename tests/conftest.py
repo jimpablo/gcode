@@ -77,7 +77,7 @@ class Gcode:
 
 def session_path(gcode: Gcode) -> Path:
     """Find the file of the only Session."""
-    (path,) = (gcode.settings / "sessions").glob("*/*")
+    (path,) = (gcode.settings / "sessions").glob("*/*.jsonl")
     return path
 
 

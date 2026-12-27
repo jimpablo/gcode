@@ -86,6 +86,30 @@ def test_model_knows_the_conversation_so_far(gcode: Gcode, server: FakeServer):
     assert parents == [None, *[line["id"] for line in lines[1:-1]]]
 
 
+def test_long_output_can_still_be_read(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.call_tools(("bash", {"command": "seq 2501"}))
+    server.say("Done")
+    gcode.run("Count")
+    folder = session_path(gcode).with_suffix("")
+    (output_file,) = folder.iterdir()
+
+    server.call_tools(
+        ("read", {"path": str(output_file), "limit": 2}),
+        ("bash", {"command": "seq 2501"}),
+    )
+    server.say("Done")
+    gcode.run("--continue", "How does it begin?")
+
+    # The model knows the path from the first Run
+    messages = server.requests[2].body["messages"]
+    assert f"Full output: {output_file}]" in messages[2]["content"][0]["content"]
+    read_result = server.requests[3].body["messages"][-1]["content"][0]
+    assert read_result["content"].startswith("1\n2\n")
+    # The second Run keeps its output in the same place
+    assert len(list(folder.iterdir())) == 2
+
+
 def test_takes_the_session_that_was_written_to_last(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     # The outer gcode starts first and ends last
