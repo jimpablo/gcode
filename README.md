@@ -64,4 +64,4 @@ The code has three layers. Each layer may only import the ones below it:
 | `agent` | Asks the model and runs tools |
 | `ai` | Only talks to models |
 
-See [GLOSSARY.md](GLOSSARY.md) for the project's terms (in Chinese).
+See [GLOSSARY.md](GLOSSARY.md) for the project's terms.
