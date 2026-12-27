@@ -392,6 +392,8 @@ def test_does_not_ask_again_after_this_status(server: FakeServer, status: int):
         # The first one is more exact
         ({"retry-after-ms": "1500", "retry-after": "2"}, 1.5),
         ({"retry-after-ms": "soon", "retry-after": "7"}, 7),
+        # The longest wait that gcode accepts
+        ({"retry-after": "300"}, 300),
         # gcode only reads whole numbers
         ({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, 2),
         ({"retry-after": "inf"}, 2),
@@ -408,6 +410,21 @@ def test_waits_as_long_as_the_server_says(
     ask(server, "Say hi")
 
     assert waits == [seconds]
+
+
+def test_does_not_wait_longer_than_five_minutes(server: FakeServer, waits: list[float]):
+    server.fail(429, "busy", {"retry-after": "7"})
+    server.fail(429, "plan used up", {"retry-after": "301"})
+
+    _, failed = replies_in(ask(server, "Say hi"))
+
+    assert waits == [7]
+    assert failed.stop_reason == "error"
+    assert failed.error_message
+    assert "plan used up" in failed.error_message
+    assert failed.error_message.endswith(
+        "(the server asks to wait 0 h 6 min) (gcode asked 2 times)"
+    )
 
 
 @pytest.mark.parametrize(
@@ -462,6 +479,50 @@ def test_asks_again_when_the_connection_is_lost_before_the_reply(
     assert failed.response_id is None
     assert reply.stop_reason == "stop"
     assert waits == [2]
+
+
+@pytest.fixture
+def short_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let gcode give up on a silent server after 1 second."""
+    monkeypatch.setattr("gcode.ai.api.anthropic_messages.MAX_WAIT_MS", 1000)
+
+
+@pytest.mark.usefixtures("short_limit")
+def test_asks_again_when_the_server_says_nothing(
+    server: FakeServer, waits: list[float]
+):
+    never_sent = threading.Event()
+    server.say("Hello", waits_before_start=never_sent)
+    server.say("Hel", never_sent, "lo")
+    server.say("Hello")
+
+    before_the_reply, halfway, reply = replies_in(ask(server, "Say hi"))
+    never_sent.set()
+
+    assert before_the_reply.content == []
+    assert before_the_reply.error_message
+    assert before_the_reply.error_message.endswith("timed out after 1s")
+    assert halfway.content == [TextContent(text="Hel")]
+    assert halfway.error_message
+    assert halfway.error_message.endswith("timed out after 1s")
+    assert reply.stop_reason == "stop"
+    assert waits == [2, 4]
+
+
+@pytest.mark.usefixtures("short_limit")
+def test_does_not_give_up_on_a_slow_reply_with_pings(server: FakeServer):
+    go_on = threading.Event()
+    server.say(go_on, "Hello", sends_pings=True)
+    # Longer than the limit
+    timer = threading.Timer(2, go_on.set)
+    timer.start()
+
+    (reply,) = replies_in(ask(server, "Say hi"))
+    timer.join()
+
+    assert reply.content == [TextContent(text="Hello")]
+    assert reply.duration_ms is not None
+    assert reply.duration_ms > 1000
 
 
 def test_asks_again_when_there_is_no_connection(waits: list[float]):

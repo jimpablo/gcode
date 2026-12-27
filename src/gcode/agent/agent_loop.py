@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import math
 from collections.abc import Sequence
 
 from pydantic import BaseModel
@@ -23,6 +24,7 @@ from gcode.agent.types import (
     TurnEndEvent,
     TurnStartEvent,
 )
+from gcode.ai.limits import MAX_WAIT_MS
 from gcode.ai.stopwatch import Stopwatch
 from gcode.ai.types import (
     AssistantMessage,
@@ -145,10 +147,8 @@ async def _ask_model(
                 case "error":
                     reply = event.message
                     delay_ms = _retry_delay_ms(event, retries)
-                    if delay_ms is None and retries:
-                        reply.error_message = (
-                            f"{reply.error_message} (gcode asked {retries + 1} times)"
-                        )
+                    if delay_ms is None:
+                        reply.error_message = _describe_last_error(event, retries)
                 case _:
                     emit(
                         MessageUpdateEvent(message=reply, assistant_message_event=event)
@@ -165,9 +165,22 @@ def _retry_delay_ms(error: ErrorEvent, retries: int) -> int | None:
     """Return how long to wait before asking again, or None to give up."""
     if not error.can_retry or retries == MAX_RETRIES:
         return None
-    if error.retry_after_ms is not None:
-        return error.retry_after_ms
-    return FIRST_RETRY_DELAY_MS * 2**retries
+    if error.retry_after_ms is None:
+        return FIRST_RETRY_DELAY_MS * 2**retries
+    if error.retry_after_ms > MAX_WAIT_MS:
+        return None
+    return error.retry_after_ms
+
+
+def _describe_last_error(error: ErrorEvent, retries: int) -> str:
+    """Return the words of the server, and what else helps to understand the error."""
+    text = error.message.error_message or ""
+    if error.retry_after_ms is not None and error.retry_after_ms > MAX_WAIT_MS:
+        hours, minutes = divmod(math.ceil(error.retry_after_ms / 60_000), 60)
+        text += f" (the server asks to wait {hours} h {minutes} min)"
+    if retries:
+        text += f" (gcode asked {retries + 1} times)"
+    return text
 
 
 async def _handle_tool_call(

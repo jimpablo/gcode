@@ -41,6 +41,8 @@ class Reply:
     headers: Mapping[str, str] = field(default_factory=dict)
     # The connection breaks after the last piece, and gcode can tell that more was coming
     breaks: bool = False
+    # The server sends pings while it waits for an Event
+    sends_pings: bool = False
 
 
 @dataclass
@@ -98,6 +100,7 @@ class FakeServer:
         error: str = "",
         waits_before_start: threading.Event | None = None,
         waits_before_end: threading.Event | None = None,
+        sends_pings: bool = False,
     ) -> None:
         """Line up an answer. Each string is sent on its own, like a real model does.
 
@@ -122,7 +125,8 @@ class FakeServer:
         - `error`: the server reports this error.
 
         The server waits for `waits_before_start` before it sends anything, and for
-        `waits_before_end` after the last part.
+        `waits_before_end` after the last part. With `sends_pings` it sends a ping every
+        0.1 seconds while it waits in the middle of the answer.
         """
         if stop_reason is None:
             stop_reason = "tool_use" if tool_calls else "end_turn"
@@ -175,7 +179,14 @@ class FakeServer:
         else:
             pieces += [_sse("message_delta", **last_event), _sse("message_stop")]
         self._replies.append(
-            Reply(200, "text/event-stream", pieces, waits_before_start, breaks=breaks)
+            Reply(
+                200,
+                "text/event-stream",
+                pieces,
+                waits_before_start,
+                breaks=breaks,
+                sends_pings=sends_pings,
+            )
         )
 
     def call_tools(
@@ -238,6 +249,8 @@ class FakeServer:
                     self.end_headers()
                     for piece in reply.pieces:
                         if isinstance(piece, threading.Event):
+                            while reply.sends_pings and not piece.wait(0.1):
+                                self.wfile.write(_sse("ping"))
                             server._wait_for(piece)
                         else:
                             self.wfile.write(piece)
