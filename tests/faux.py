@@ -52,11 +52,14 @@ class Faux:
         )
         self._replies: deque[Reply] = deque()
         self._tool_calls = 0
+        self._asked_too_often = False
 
     def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_: object) -> None:
+        # Say it here: the Agent turns an error in stream() into a crashed Run
+        assert not self._asked_too_often, "The model was asked more than expected"
         assert not self._replies, f"{len(self._replies)} reply(s) were never used"
 
     def say(self, *text: str, thinking: str = "") -> None:
@@ -107,7 +110,8 @@ class Faux:
     ) -> AsyncIterator[AssistantMessageEvent]:
         """Use up one reply. `partial` grows on the way, like with a real model."""
         self.contexts.append(context)
-        assert self._replies, "The model was asked once more than expected"
+        if not self._replies:
+            self._asked_too_often = True
         reply = self._replies.popleft()
         # A real model always takes a moment
         await asyncio.sleep(0)

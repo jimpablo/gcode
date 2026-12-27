@@ -8,6 +8,7 @@ from conftest import Gcode, provider
 from fake_server import FakeServer
 
 from gcode.agent.agent import Agent
+from gcode.agent.types import AgentEvent
 from gcode.ai.stream import stream
 from gcode.ai.types import (
     AssistantMessage,
@@ -195,8 +196,7 @@ def ask(server: FakeServer, *prompts: str) -> list[Message]:
 
     async def run_all() -> None:
         for prompt in prompts:
-            async for _ in agent.prompt(prompt, fake_model(server)):
-                pass
+            await agent.prompt(prompt, fake_model(server))
 
     asyncio.run(run_all())
     return agent.messages
@@ -206,16 +206,20 @@ def test_text_is_passed_on_while_it_arrives(server: FakeServer):
     first_part_seen = threading.Event()
     server.say("Hello", first_part_seen, " world")
     parts = []
+    agent = Agent(stream, "", [])
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "message_update":
+            update = event.assistant_message_event
+            if update.type == "text_delta":
+                parts.append(update.delta)
+                first_part_seen.set()
 
     async def run() -> None:
+        agent.subscribe(listen)
         # The server waits longer than this before it sends the rest on its own
         async with asyncio.timeout(TIME_LIMIT):
-            async for event in Agent(stream, "", []).prompt("Hi", fake_model(server)):
-                if event.type == "message_update":
-                    update = event.assistant_message_event
-                    if update.type == "text_delta":
-                        parts.append(update.delta)
-                        first_part_seen.set()
+            await agent.prompt("Hi", fake_model(server))
 
     asyncio.run(run())
 
@@ -295,13 +299,15 @@ def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
     server.say("Hello")
     agent = Agent(stream, "", [])
 
+    def listen(event: AgentEvent) -> None:
+        if event.type == "message_update" and len(agent.messages) == 1:
+            agent.abort()
+
     async def run_twice() -> None:
+        agent.subscribe(listen)
         async with asyncio.timeout(TIME_LIMIT):
-            async for event in agent.prompt("Say hi", fake_model(server)):
-                if event.type == "message_update":
-                    agent.abort()
-        async for _ in agent.prompt("Try again", fake_model(server)):
-            pass
+            await agent.prompt("Say hi", fake_model(server))
+        await agent.prompt("Try again", fake_model(server))
 
     asyncio.run(run_twice())
     never_sent.set()
@@ -319,14 +325,21 @@ def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
     )
     agent = Agent(stream, "", [])
 
+    replies: list[AssistantMessage] = []
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "message_start" and event.message.role == "assistant":
+            replies.append(event.message)
+
     async def abort_halfway() -> None:
+        agent.subscribe(listen)
         async with asyncio.timeout(TIME_LIMIT):
-            async for event in agent.prompt("Go", fake_model(server)):
-                if event.type == "message_start" and event.message.role == "assistant":
-                    # The message grows while the reply arrives
-                    while not event.message.content:
-                        await asyncio.sleep(0.01)
-                    agent.abort()
+            run = asyncio.create_task(agent.prompt("Go", fake_model(server)))
+            # The message grows while the reply arrives
+            while not replies or not replies[0].content:
+                await asyncio.sleep(0.01)
+            agent.abort()
+            await run
 
     asyncio.run(abort_halfway())
     never_sent.set()

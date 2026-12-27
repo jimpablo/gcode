@@ -1,11 +1,22 @@
 """The Agent remembers the conversation and starts Runs."""
 
 import asyncio
-from collections.abc import AsyncIterator, Sequence
+import traceback
+from collections.abc import Sequence
 
 from gcode.agent.agent_loop import run_agent_loop
-from gcode.agent.types import AgentEvent, AgentTool, BeforeToolCall, StreamFn
-from gcode.ai.types import Message, Model, UserMessage
+from gcode.agent.types import (
+    AgentEndEvent,
+    AgentEvent,
+    AgentEventSink,
+    AgentTool,
+    BeforeToolCall,
+    MessageEndEvent,
+    MessageStartEvent,
+    StreamFn,
+    TurnEndEvent,
+)
+from gcode.ai.types import AssistantMessage, Message, Model, UserMessage
 
 
 class Agent:
@@ -22,48 +33,72 @@ class Agent:
         self._system_prompt = system_prompt
         self._tools = tools
         self._before_tool_call = before_tool_call
+        self._listeners: list[AgentEventSink] = []
         self._run: asyncio.Task[None] | None = None
 
-    async def prompt(self, text: str, model: Model) -> AsyncIterator[AgentEvent]:
-        """Start a Run, and report everything that happens in it."""
-        # The loop works in its own task and puts its Agent Events in a queue, so it
-        # does not depend on who reads them. None says that the loop is finished.
-        events: asyncio.Queue[AgentEvent | None] = asyncio.Queue()
+    def subscribe(self, listener: AgentEventSink) -> None:
+        """Call `listener` with every Agent Event, at the moment it happens.
 
-        def emit(event: AgentEvent) -> None:
-            if event.type == "agent_end":
-                self.messages.extend(event.messages)
-            events.put_nowait(event)
+        The loop waits until it returns, so it has to be quick.
+        """
+        self._listeners.append(listener)
 
-        run = asyncio.create_task(
-            run_agent_loop(
+    async def prompt(self, text: str, model: Model) -> None:
+        """Carry out one Run. It ends with `agent_end`, even after a bug in the loop."""
+        # The loop works in its own task, so that an abort stops nothing else. Begin
+        # right now: a task that is cancelled before it has begun does nothing at all,
+        # so the Run would not even report its end.
+        run = asyncio.create_task(self._run_loop(text, model), eager_start=True)
+        try:
+            await asyncio.wait([run])
+        finally:
+            # Whoever waits here can also be cancelled. Never let a Run go on alone,
+            # even if this interrupts the cleanup after an abort.
+            run.cancel()
+            await asyncio.wait([run])
+        # After an abort the task may count as cancelled. That is not an error: the Run
+        # has ended in order.
+        if not run.cancelled():
+            run.result()
+
+    async def _run_loop(self, text: str, model: Model) -> None:
+        # Set it here, so that even the first listener can abort the Run
+        self._run = asyncio.current_task()
+        try:
+            await run_agent_loop(
                 UserMessage(content=text),
-                self.messages,
+                # A copy, because the loop adds the new messages itself
+                list(self.messages),
                 model,
                 self._stream,
                 self._system_prompt,
                 self._tools,
                 self._before_tool_call,
-                emit,
-            ),
-            # Begin right now. A task that is cancelled before it has begun does
-            # nothing at all, so the Run would not even report its end.
-            eager_start=True,
+                self._emit,
+            )
+        except Exception as error:  # noqa: BLE001
+            self._end_crashed_run(model, error)
+
+    def _end_crashed_run(self, model: Model, error: Exception) -> None:
+        """End the Run like any other, with a last reply that says what broke."""
+        reply = AssistantMessage(
+            provider=model.provider,
+            api=model.api,
+            model=model.id,
+            stop_reason="crashed",
+            # The message alone, such as 'id', does not help to find a bug
+            error_message="".join(traceback.format_exception(error)).rstrip(),
         )
-        run.add_done_callback(lambda _: events.put_nowait(None))
-        self._run = run
-        try:
-            while (event := await events.get()) is not None:
-                yield event
-            # Raises the loop's error, if there was one. After an abort the task may count
-            # as cancelled. That is not an error: the Run has ended in order.
-            if not run.cancelled():
-                await run
-        finally:
-            # The reader can also leave early. Never let a Run go on alone, even if this
-            # interrupts the cleanup after an abort.
-            run.cancel()
-            await asyncio.wait([run])
+        self._emit(MessageStartEvent(message=reply))
+        self._emit(MessageEndEvent(message=reply))
+        self._emit(TurnEndEvent(message=reply, tool_results=[]))
+        self._emit(AgentEndEvent(messages=[reply]))
+
+    def _emit(self, event: AgentEvent) -> None:
+        if event.type == "message_end":
+            self.messages.append(event.message)
+        for listener in self._listeners:
+            listener(event)
 
     def abort(self) -> None:
         """Stop the current Run, if there is one. It still ends with `agent_end`."""

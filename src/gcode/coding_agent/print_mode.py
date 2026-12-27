@@ -26,15 +26,15 @@ async def run_print_mode(session: AgentSession, prompt: str) -> int:
         if signal.getsignal(number) != signal.SIG_IGN:
             asyncio.get_running_loop().add_signal_handler(number, stop, number)
 
-    async for event in session.prompt(prompt):
-        # Each reply replaces the one before it, so the last one stays
-        if event.type == "message_end" and event.message.role == "assistant":
-            reply = event.message
+    await session.prompt(prompt)
+    # A Run always ends with a reply, also after an abort or a crash
+    reply = session.messages[-1]
+    assert reply.role == "assistant"
 
     if reply.stop_reason == "aborted":
         # Programs usually return this number after a signal
         return 128 + stopped_by
-    if reply.stop_reason == "error":
+    if reply.failed:
         print(f"Error: {reply.error_message}", file=sys.stderr)
         return 1
     for part in reply.content:

@@ -58,7 +58,8 @@ async def stream_anthropic_messages(
         # Whatever went wrong, the caller gets an event and never an exception. Being
         # cancelled is not an error: that goes through, and closes the connection.
         reply.stop_reason = "error"
-        reply.error_message = str(error)
+        # Some Providers repeat the key when they refuse it
+        reply.error_message = str(error).replace(model.api_key, "[API key]")
         yield ErrorEvent(message=reply)
     else:
         yield DoneEvent(message=reply)

@@ -132,7 +132,6 @@ class StuckSession:
     async def prompt(self, _):
         print("started", flush=True)
         await asyncio.sleep(60)
-        yield
 
 sys.exit(asyncio.run(run_print_mode(StuckSession(), "Go")))
 """

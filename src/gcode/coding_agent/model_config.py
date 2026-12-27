@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from gcode.ai.types import Api, Model
+from gcode.coding_agent.paths import gcode_home
 
 
 class ConfigError(Exception):
@@ -63,9 +64,7 @@ def select_model(name: str | None = None) -> Model:
 
 
 def _models_path() -> Path:
-    """Where models.json is: in ~/.gcode, unless GCODE_HOME names another folder."""
-    home = Path(os.environ.get("GCODE_HOME") or Path.home() / ".gcode")
-    return home / "models.json"
+    return gcode_home() / "models.json"
 
 
 def _read_models_file(path: Path) -> ModelsFile:

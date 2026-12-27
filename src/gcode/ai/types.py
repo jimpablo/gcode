@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 
 Api = Literal["anthropic-messages"]
 
-StopReason = Literal["stop", "length", "toolUse", "error", "aborted"]
+# "crashed" never comes from a model: a bug in gcode broke the Run
+StopReason = Literal["stop", "length", "toolUse", "error", "aborted", "crashed"]
 
 
 class Model(BaseModel):
@@ -82,8 +83,8 @@ class AssistantMessage(BaseModel):
 
     @property
     def failed(self) -> bool:
-        """True after an error or an abort, but not when the reply only got too long."""
-        return self.stop_reason in ("error", "aborted")
+        """True when the reply broke off, but not when it only got too long."""
+        return self.stop_reason in ("error", "aborted", "crashed")
 
 
 class ToolResultMessage(BaseModel):
