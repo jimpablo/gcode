@@ -205,7 +205,7 @@ def test_short_output_leaves_no_folder(gcode: Gcode, server: FakeServer):
 
 
 @pytest.mark.parametrize("name", ["INT", "KILL"])
-def test_leaves_nothing_in_the_temp_folder(gcode: Gcode, server: FakeServer, name: str):
+def test_stopped_command_leaves_no_file(gcode: Gcode, server: FakeServer, name: str):
     temp_folder = gcode.home / "temp"
     temp_folder.mkdir()
     gcode.env["TMPDIR"] = str(temp_folder)
@@ -217,8 +217,9 @@ def test_leaves_nothing_in_the_temp_folder(gcode: Gcode, server: FakeServer, nam
     result = gcode.run("Go")
 
     assert result.returncode == {"INT": 130, "KILL": -signal.SIGKILL}[name]
-    (output_file,) = session_path(gcode).with_suffix("").iterdir()
-    assert output_file.read_bytes().startswith(b"1\n2\n")
+    # Nobody would know what it is, and it can be huge
+    path = session_path(gcode)
+    assert list(path.parent.iterdir()) == [path]
     assert list(temp_folder.iterdir()) == []
 
 
@@ -249,10 +250,10 @@ def test_shows_the_last_50_kb(gcode: Gcode, server: FakeServer):
 
     (tool_result,) = bash(gcode, server, {"command": "cat wide.txt"})
 
-    shown, note, full_output = split_long_output(tool_result["content"])
+    shown, note, output_file = split_long_output(tool_result["content"])
     assert shown + "\n" == line * 50
     assert note == "lines 11-60 of 60"
-    assert full_output.read_text(encoding="utf-8") == line * 60
+    assert output_file.read_text(encoding="utf-8") == line * 60
 
 
 @pytest.mark.parametrize("line_end", ["", "\n", "\n\n"])
@@ -264,12 +265,12 @@ def test_line_that_is_too_long_shows_its_end(
 
     (tool_result,) = bash(gcode, server, {"command": "cat long.txt"})
 
-    shown, note, full_output = split_long_output(tool_result["content"])
+    shown, note, output_file = split_long_output(tool_result["content"])
     assert shown.startswith("xxx")
     assert shown.rstrip().endswith("xxxthe end")
     assert len(shown) == 51_200
     assert note == "the last 50KB"
-    assert full_output.read_text(encoding="utf-8") == text
+    assert output_file.read_text(encoding="utf-8") == text
 
 
 def test_line_of_exactly_50_kb_is_not_too_long(gcode: Gcode, server: FakeServer):

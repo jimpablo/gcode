@@ -155,6 +155,7 @@ class SessionManager:
         # leaves no file without a Run.
         if self._path is None:
             self._path = _create_file(self._cwd)
+        # Make the entry after the file, or its time could be before the header's
         self._add(
             RunStartEntry(
                 parent_id=self._last_id,
@@ -199,7 +200,7 @@ class SessionManager:
         folder = self._path.with_suffix("")
         folder.mkdir(mode=0o700, exist_ok=True)
         # Not temporary: with delete=False the file stays. This finds a name that is not
-        # taken yet.
+        # taken yet, and only the user may read the file (mode 0600).
         return NamedTemporaryFile(
             prefix="output-", suffix=".log", dir=folder, delete=False
         )

@@ -1,7 +1,8 @@
 """Keeps what a command prints, and gives the model the end of it."""
 
+import shutil
 from collections.abc import Callable
-from io import BytesIO
+from tempfile import TemporaryFile
 from typing import IO, Self
 
 from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
@@ -10,16 +11,15 @@ MAX_BYTES = MAX_KB * 1024
 
 
 class CommandOutput:
-    """Holds the output in memory, until it is too long for the model.
+    """Writes the output to a file, because it can be too big for the memory.
 
-    From then on it can also be too big for the memory. So all of it goes into a file
-    from `create_file`, and the model hears where that is.
+    This file has no name, so nothing is left of it, even when gcode is killed. Only
+    output that is too long for the model is copied to a file from `create_file`.
     """
 
     def __init__(self, create_file: Callable[[], IO[bytes]]) -> None:
         self._create_file = create_file
-        self._memory = BytesIO()
-        self._file: IO[bytes] | None = None
+        self._file = TemporaryFile()  # noqa: SIM115
         self._size = 0
         self._newlines = 0
         self._last_byte = b""
@@ -28,35 +28,31 @@ class CommandOutput:
         return self
 
     def __exit__(self, *_: object) -> None:
-        if self._file:
-            self._file.close()
+        self._file.close()
 
     def add(self, chunk: bytes) -> None:
+        self._file.write(chunk)
         self._size += len(chunk)
         # Counting them later would block the program for a while if there are many
         self._newlines += chunk.count(b"\n")
         self._last_byte = chunk[-1:]
-        if self._file:
-            self._file.write(chunk)
-            return
-        self._memory.write(chunk)
-        total, size = self._count()
-        if total > MAX_LINES or size > MAX_BYTES:
-            self._file = self._create_file()
-            self._file.write(self._memory.getvalue())
 
     def read_end(self) -> str:
         """Return all of the output, or its end and where to find the rest."""
-        total, size = self._count()
-        if self._file is None:
-            return _to_text(self._memory.getvalue()[:size])
+        size = self._size
+        total = self._newlines
+        if self._last_byte == b"\n":
+            # It ends the last line. The model does not need to see it.
+            size -= 1
+        elif size > 0:
+            total += 1
+        if total <= MAX_LINES and size <= MAX_BYTES:
+            return _to_text(self._read(0, size))
 
         # Start one byte early, and leave out the first piece. It is a line that is
         # cut, or the empty end of the line before. If it is all of line 1, then there
         # are too many lines, so it has to go anyway.
-        start = max(0, size - MAX_BYTES - 1)
-        self._file.seek(start)
-        end = self._file.read(size - start)
+        end = self._read(max(0, size - MAX_BYTES - 1), size)
         lines = end.split(b"\n")[1:]
         if any(lines) or len(lines) >= MAX_LINES:
             lines = lines[-MAX_LINES:]
@@ -66,18 +62,14 @@ class CommandOutput:
             # One long line fills all of it, maybe with some empty lines at the end
             text = _to_text(end[-MAX_BYTES:])
             shown = f"the last {MAX_KB}KB"
-        return f"{text}\n\n[Showing {shown}. Full output: {self._file.name}]"
+        with self._create_file() as full_output:
+            self._file.seek(0)
+            shutil.copyfileobj(self._file, full_output)
+        return f"{text}\n\n[Showing {shown}. Full output: {full_output.name}]"
 
-    def _count(self) -> tuple[int, int]:
-        """Return how many lines and bytes there are.
-
-        A newline at the very end does not count. The model does not need to see it.
-        """
-        if self._last_byte == b"\n":
-            return self._newlines, self._size - 1
-        if self._size > 0:
-            return self._newlines + 1, self._size
-        return 0, 0
+    def _read(self, start: int, end: int) -> bytes:
+        self._file.seek(start)
+        return self._file.read(end - start)
 
 
 def _to_text(output: bytes) -> str:
