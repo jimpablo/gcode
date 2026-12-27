@@ -1,7 +1,7 @@
 """Give the Agent a made-up model, and check what it reports and remembers."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
 from faux import Faux
@@ -20,6 +20,9 @@ from gcode.agent.types import (
 )
 from gcode.ai.types import (
     AssistantMessage,
+    AssistantMessageEvent,
+    Context,
+    Model,
     TextContent,
     ToolCall,
     ToolResultMessage,
@@ -167,11 +170,35 @@ def test_run_ends_with_agent_end_when_the_model_fails(faux: Faux):
     ]
 
 
-def test_error_in_the_loop_reaches_the_reader(faux: Faux):
-    # No reply is lined up, so the made-up model raises an error. A real one never does
-    # that, but a bug in the loop must not go unnoticed.
-    with pytest.raises(AssertionError, match="asked once more than expected"):
-        run(Agent(faux.stream, "", []), "Say hi", faux)
+def test_next_run_goes_on_after_a_crash(faux: Faux):
+    crashes = [False, True, False]
+
+    async def stream(
+        model: Model, context: Context
+    ) -> AsyncIterator[AssistantMessageEvent]:
+        if crashes.pop(0):
+            raise KeyError("oops")
+        async for event in faux.stream(model, context):
+            yield event
+
+    faux.call_tools(("echo", {"text": "hi"}))
+    agent = Agent(stream, "", [echo_tool(say_it_back)])
+
+    events = run(agent, "Echo hi", faux)
+
+    # Whoever listens sees it end like any other Run
+    assert_complete(events)
+    reply = last_reply(agent)
+    assert reply.stop_reason == "crashed"
+    assert reply.error_message
+    assert reply.error_message.startswith("Traceback")
+    assert reply.error_message.endswith("KeyError: 'oops'")
+
+    # The model still knows what it did before the crash
+    faux.say("Hello")
+    asyncio.run(agent.prompt("Go on", faux.model))
+    roles = [message.role for message in faux.contexts[-1].messages]
+    assert roles == ["user", "assistant", "toolResult", "assistant", "user"]
 
 
 def test_run_with_a_tool_reports_agent_events_in_order(faux: Faux):

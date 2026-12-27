@@ -9,7 +9,6 @@ import hashlib
 import json
 import platform
 import secrets
-import traceback
 from collections.abc import Sequence
 from datetime import datetime
 from importlib.metadata import version
@@ -95,8 +94,8 @@ class RunEndEntry(SessionEntry):
     """How the Run ended. This line is missing when gcode was killed."""
 
     type: Literal["run_end"] = "run_end"
-    # The one of the last reply, or "crashed" after a bug in gcode
-    stop_reason: StopReason | Literal["crashed"] | None
+    # Both are the ones of the last reply
+    stop_reason: StopReason | None
     error: str | None
 
 
@@ -156,17 +155,6 @@ class SessionManager:
                     error=reply.error_message,
                 )
             )
-
-    def save_crash(self, error: Exception) -> None:
-        """End the Run after a bug in gcode. No Agent Event tells about that."""
-        if isinstance(error, SessionError):
-            # Not a bug, and nothing more can be saved
-            return
-        # The message alone, such as 'id', does not help to find a bug
-        text = "".join(traceback.format_exception(error))
-        self._add(
-            RunEndEntry(parent_id=self._last_id, stop_reason="crashed", error=text)
-        )
 
     def _add(self, entry: SessionEntry) -> None:
         assert self._path is not None

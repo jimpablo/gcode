@@ -300,7 +300,7 @@ def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
     agent = Agent(stream, "", [])
 
     def listen(event: AgentEvent) -> None:
-        if event.type == "message_update" and not agent.messages:
+        if event.type == "message_update" and len(agent.messages) == 1:
             agent.abort()
 
     async def run_twice() -> None:

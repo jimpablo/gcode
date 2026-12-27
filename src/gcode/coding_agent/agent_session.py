@@ -39,11 +39,7 @@ class AgentSession:
     async def prompt(self, text: str) -> None:
         """Carry out one Run, and save it in the Session while it happens."""
         self._session_manager.start_run(self.model, self._system_prompt, self._tools)
-        try:
-            await self._agent.prompt(text, self.model)
-        except Exception as error:
-            self._session_manager.save_crash(error)
-            raise
+        await self._agent.prompt(text, self.model)
 
     def abort(self) -> None:
         """Stop the current Run, if there is one."""

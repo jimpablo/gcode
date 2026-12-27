@@ -251,10 +251,11 @@ def test_says_where_gcode_crashed(gcode: Gcode, server: FakeServer):
     # A bug still looks like one
     assert result.returncode == 1
     assert "Traceback" in result.stderr
-    run_end = read_session(gcode)[-1]
+    *_, reply, run_end = read_session(gcode)
+    assert reply["message"]["stop_reason"] == "crashed"
     assert run_end["type"] == "run_end"
     assert run_end["stop_reason"] == "crashed"
-    assert run_end["error"].endswith("KeyError: 'oops'\n")
+    assert run_end["error"].endswith("KeyError: 'oops'")
     assert "in broken_stream" in run_end["error"]
 
 

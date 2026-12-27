@@ -14,5 +14,5 @@ def test_unused_reply_fails():
 
 
 def test_question_without_a_reply_fails():
-    with pytest.raises(AssertionError, match="once more"), Faux() as faux:
+    with pytest.raises(AssertionError, match="more than expected"), Faux() as faux:
         asyncio.run(Agent(faux.stream, "", []).prompt("Say hi", faux.model))

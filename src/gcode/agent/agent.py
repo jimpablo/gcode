@@ -1,17 +1,22 @@
 """The Agent remembers the conversation and starts Runs."""
 
 import asyncio
+import traceback
 from collections.abc import Sequence
 
 from gcode.agent.agent_loop import run_agent_loop
 from gcode.agent.types import (
+    AgentEndEvent,
     AgentEvent,
     AgentEventSink,
     AgentTool,
     BeforeToolCall,
+    MessageEndEvent,
+    MessageStartEvent,
     StreamFn,
+    TurnEndEvent,
 )
-from gcode.ai.types import Message, Model, UserMessage
+from gcode.ai.types import AssistantMessage, Message, Model, UserMessage
 
 
 class Agent:
@@ -39,7 +44,7 @@ class Agent:
         self._listeners.append(listener)
 
     async def prompt(self, text: str, model: Model) -> None:
-        """Carry out one Run. If the loop breaks, its error comes out here."""
+        """Carry out one Run. It ends with `agent_end`, even after a bug in the loop."""
         # The loop works in its own task, so that an abort stops nothing else. Begin
         # right now: a task that is cancelled before it has begun does nothing at all,
         # so the Run would not even report its end.
@@ -59,20 +64,39 @@ class Agent:
     async def _run_loop(self, text: str, model: Model) -> None:
         # Set it here, so that even the first listener can abort the Run
         self._run = asyncio.current_task()
-        await run_agent_loop(
-            UserMessage(content=text),
-            self.messages,
-            model,
-            self._stream,
-            self._system_prompt,
-            self._tools,
-            self._before_tool_call,
-            self._emit,
+        try:
+            await run_agent_loop(
+                UserMessage(content=text),
+                # A copy, because the loop adds the new messages itself
+                list(self.messages),
+                model,
+                self._stream,
+                self._system_prompt,
+                self._tools,
+                self._before_tool_call,
+                self._emit,
+            )
+        except Exception as error:  # noqa: BLE001
+            self._end_crashed_run(model, error)
+
+    def _end_crashed_run(self, model: Model, error: Exception) -> None:
+        """End the Run like any other, with a last reply that says what broke."""
+        reply = AssistantMessage(
+            provider=model.provider,
+            api=model.api,
+            model=model.id,
+            stop_reason="crashed",
+            # The message alone, such as 'id', does not help to find a bug
+            error_message="".join(traceback.format_exception(error)).rstrip(),
         )
+        self._emit(MessageStartEvent(message=reply))
+        self._emit(MessageEndEvent(message=reply))
+        self._emit(TurnEndEvent(message=reply, tool_results=[]))
+        self._emit(AgentEndEvent(messages=[reply]))
 
     def _emit(self, event: AgentEvent) -> None:
-        if event.type == "agent_end":
-            self.messages.extend(event.messages)
+        if event.type == "message_end":
+            self.messages.append(event.message)
         for listener in self._listeners:
             listener(event)
 
