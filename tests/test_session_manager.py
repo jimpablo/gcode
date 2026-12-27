@@ -469,6 +469,8 @@ def test_run_ends_when_a_line_cannot_be_written(gcode: Gcode, server: FakeServer
 
 def test_only_the_user_can_read_it(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
+    # Too long for the model, so the output gets a file of its own
+    server.call_tools(("bash", {"command": "seq 2501"}))
     server.say("Hello")
 
     # The most open setting: without a mode of its own, everybody could write the file
@@ -478,9 +480,16 @@ def test_only_the_user_can_read_it(gcode: Gcode, server: FakeServer):
     process.communicate(timeout=20)
 
     path = session_path(gcode)
-    modes = [stat.S_IMODE(p.stat().st_mode) for p in (path, *path.parents[:2])]
+    output_folder = path.with_suffix("")
+    (output_file,) = output_folder.iterdir()
+    folders = [output_folder, *path.parents[:2]]
     assert path.parents[1] == gcode.settings / "sessions"
-    assert [oct(mode) for mode in modes] == ["0o600", "0o700", "0o700"]
+    assert [mode_of(file) for file in (path, output_file)] == ["0o600"] * 2
+    assert [mode_of(folder) for folder in folders] == ["0o700"] * 3
+
+
+def mode_of(path: Path) -> str:
+    return oct(stat.S_IMODE(path.stat().st_mode))
 
 
 def test_api_key_is_not_in_it(gcode: Gcode, server: FakeServer):

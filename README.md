@@ -45,7 +45,7 @@ gcode -h                                           # show all options
 
 gcode follows the rules in your project's `AGENTS.md`, or in `CLAUDE.md` if there is no `AGENTS.md`. Rules for all your projects go in `~/.agents/AGENTS.md`.
 
-gcode saves every conversation in `~/.gcode/sessions`, as a file that you can open in any editor. The file also holds what the tools read, so look for secrets in it before you share it.
+gcode saves every conversation in `~/.gcode/sessions`, as a file that you can open in any editor. The file also holds what the tools read, so look for secrets in it before you share it. When a command prints too much for the model, all of it is kept in a folder beside that file.
 
 **gcode does not ask before it changes a file or runs a command.** Try it in a practice folder first.
 

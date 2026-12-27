@@ -1,8 +1,9 @@
 """Keeps what a command prints, and gives the model the end of it."""
 
-import os
-from tempfile import NamedTemporaryFile
-from typing import Self
+import shutil
+from collections.abc import Callable
+from tempfile import TemporaryFile
+from typing import IO, Self
 
 from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
 
@@ -12,14 +13,13 @@ MAX_BYTES = MAX_KB * 1024
 class CommandOutput:
     """Writes the output to a file, because it can be too big for the memory.
 
-    `with` deletes the file at the end, unless the model was told where it is.
+    This file has no name, so nothing is left of it, even when gcode is killed. Only
+    output that is too long for the model is copied to a file from `create_file`.
     """
 
-    def __init__(self) -> None:
-        self._file = NamedTemporaryFile(  # noqa: SIM115
-            prefix="gcode-bash-", suffix=".log", delete=False
-        )
-        self._keep_file = False
+    def __init__(self, create_file: Callable[[], IO[bytes]]) -> None:
+        self._create_file = create_file
+        self._file = TemporaryFile()  # noqa: SIM115
         self._size = 0
         self._newlines = 0
         self._last_byte = b""
@@ -28,8 +28,6 @@ class CommandOutput:
         return self
 
     def __exit__(self, *_: object) -> None:
-        if not self._keep_file:
-            os.unlink(self._file.name)
         self._file.close()
 
     def add(self, chunk: bytes) -> None:
@@ -64,8 +62,10 @@ class CommandOutput:
             # One long line fills all of it, maybe with some empty lines at the end
             text = _to_text(end[-MAX_BYTES:])
             shown = f"the last {MAX_KB}KB"
-        self._keep_file = True
-        return f"{text}\n\n[Showing {shown}. Full output: {self._file.name}]"
+        with self._create_file() as full_output:
+            self._file.seek(0)
+            shutil.copyfileobj(self._file, full_output)
+        return f"{text}\n\n[Showing {shown}. Full output: {full_output.name}]"
 
     def _read(self, start: int, end: int) -> bytes:
         self._file.seek(start)

@@ -6,10 +6,11 @@ import re
 import signal
 import time
 from pathlib import Path
+from tempfile import TemporaryFile
 from typing import Any
 
 import pytest
-from conftest import Gcode, provider, use_tool, wait_for_text
+from conftest import Gcode, provider, session_path, use_tool, wait_for_text
 from fake_server import FakeServer
 from faux import Faux
 
@@ -137,7 +138,8 @@ def test_cancelled_tool_stops_everything_the_command_started(
     faux: Faux, tmp_path: Path
 ):
     pids_file = tmp_path / "pids"
-    agent = Agent(faux.stream, "", [create_bash_tool(tmp_path)])
+    bash_tool = create_bash_tool(tmp_path, TemporaryFile)
+    agent = Agent(faux.stream, "", [bash_tool])
     faux.call_tools(("bash", {"command": SLOW_COMMAND}))
 
     async def leave_halfway() -> None:
@@ -170,18 +172,58 @@ def test_does_not_wait_for_a_program_in_the_background(
 LONG_OUTPUT_NOTE = re.compile(r"\n\n\[Showing (.+)\. Full output: (.+)\]")
 
 
-def split_long_output(content: str) -> tuple[str, str, bytes]:
-    """Return what the model sees, what the note says, and the full output."""
+def split_long_output(content: str) -> tuple[str, str, Path]:
+    """Return what the model sees, what the note says, and where the full output is."""
     note = LONG_OUTPUT_NOTE.search(content)
     assert note is not None
-    return content[: note.start()], note[1], Path(note[2]).read_bytes()
+    return content[: note.start()], note[1], Path(note[2])
+
+
+def test_keeps_long_output_beside_the_session(gcode: Gcode, server: FakeServer):
+    _fits, first, second = bash(
+        gcode,
+        server,
+        {"command": "seq 2000"},
+        {"command": "echo first; seq 2500"},
+        {"command": "echo second; seq 2500; exit 1"},
+    )
+
+    paths = [split_long_output(result["content"])[2] for result in (first, second)]
+    # Only these two: the model has seen all of the short one
+    folder = session_path(gcode).with_suffix("")
+    assert sorted(folder.iterdir()) == sorted(paths)
+    numbers = b"".join(b"%d\n" % number for number in range(1, 2501))
+    assert paths[0].read_bytes() == b"first\n" + numbers
+    assert paths[1].read_bytes() == b"second\n" + numbers
+
+
+def test_short_output_leaves_no_folder(gcode: Gcode, server: FakeServer):
+    bash(gcode, server, {"command": "seq 2000"})
+
+    path = session_path(gcode)
+    assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("name", ["INT", "KILL"])
+def test_stopped_command_leaves_no_file(gcode: Gcode, server: FakeServer, name: str):
+    temp_folder = gcode.home / "temp"
+    temp_folder.mkdir()
+    gcode.env["TMPDIR"] = str(temp_folder)
+    gcode.write_models({"fake": provider(server, "model")})
+    # The command stops gcode, its parent. A pipe cannot hold this many numbers, so by
+    # then gcode has read most of them.
+    server.call_tools(("bash", {"command": f"seq 100000; kill -{name} $PPID; sleep 5"}))
+
+    result = gcode.run("Go")
+
+    assert result.returncode == {"INT": 130, "KILL": -signal.SIGKILL}[name]
+    # Nobody would know what it is, and it can be huge
+    path = session_path(gcode)
+    assert list(path.parent.iterdir()) == [path]
+    assert list(temp_folder.iterdir()) == []
 
 
 def test_shows_the_last_2000_lines(gcode: Gcode, server: FakeServer):
-    temp_folder = gcode.settings / "temp"
-    temp_folder.mkdir()
-    gcode.env["TMPDIR"] = str(temp_folder)
-
     fits, too_long, too_long_and_failed = bash(
         gcode,
         server,
@@ -192,49 +234,43 @@ def test_shows_the_last_2000_lines(gcode: Gcode, server: FakeServer):
 
     assert fits["content"].startswith("1\n2\n")
     assert fits["content"].endswith("\n1999\n2000")
-    shown, note, full_output = split_long_output(too_long["content"])
+    shown, note, _ = split_long_output(too_long["content"])
     assert shown.startswith("502\n503\n")
     assert shown.endswith("\n2500\n2501")
     assert note == "lines 502-2501 of 2501"
-    assert full_output.startswith(b"1\n2\n")
-    assert full_output.endswith(b"\n2500\n2501\n")
     assert too_long_and_failed["is_error"] is True
     assert too_long_and_failed["content"].startswith("502\n503\n")
     assert too_long_and_failed["content"].endswith("]\n\nCommand exited with code 1")
-    # Output that fits leaves no file behind
-    assert len(list(temp_folder.iterdir())) == 2
 
 
 def test_shows_the_last_50_kb(gcode: Gcode, server: FakeServer):
-    gcode.env["TMPDIR"] = str(gcode.settings)
     # 342 characters, but 1024 bytes: each 你 takes 3
     line = "你" * 341 + "\n"
     (gcode.project / "wide.txt").write_text(line * 60, encoding="utf-8")
 
     (tool_result,) = bash(gcode, server, {"command": "cat wide.txt"})
 
-    shown, note, full_output = split_long_output(tool_result["content"])
+    shown, note, output_file = split_long_output(tool_result["content"])
     assert shown + "\n" == line * 50
     assert note == "lines 11-60 of 60"
-    assert full_output.decode() == line * 60
+    assert output_file.read_text(encoding="utf-8") == line * 60
 
 
 @pytest.mark.parametrize("line_end", ["", "\n", "\n\n"])
 def test_line_that_is_too_long_shows_its_end(
     gcode: Gcode, server: FakeServer, line_end: str
 ):
-    gcode.env["TMPDIR"] = str(gcode.settings)
     text = "first\n" + "x" * 60_000 + "the end" + line_end
     (gcode.project / "long.txt").write_text(text, encoding="utf-8")
 
     (tool_result,) = bash(gcode, server, {"command": "cat long.txt"})
 
-    shown, note, full_output = split_long_output(tool_result["content"])
+    shown, note, output_file = split_long_output(tool_result["content"])
     assert shown.startswith("xxx")
     assert shown.rstrip().endswith("xxxthe end")
     assert len(shown) == 51_200
     assert note == "the last 50KB"
-    assert full_output.decode() == text
+    assert output_file.read_text(encoding="utf-8") == text
 
 
 def test_line_of_exactly_50_kb_is_not_too_long(gcode: Gcode, server: FakeServer):
@@ -246,8 +282,6 @@ def test_line_of_exactly_50_kb_is_not_too_long(gcode: Gcode, server: FakeServer)
 
 
 def test_empty_lines_count_too(gcode: Gcode, server: FakeServer):
-    gcode.env["TMPDIR"] = str(gcode.settings)
-
     after_text, only_empty = bash(
         gcode,
         server,
