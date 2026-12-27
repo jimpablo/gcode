@@ -17,7 +17,11 @@ def main() -> int:
         description="A minimal coding agent for your terminal.",
         epilog='To see which models you can choose, run "gcode models".',
     )
-    parser.add_argument("prompt", help="what you want gcode to do")
+    parser.add_argument(
+        "prompt",
+        nargs="?",
+        help="what you want gcode to do (default: open a conversation)",
+    )
     parser.add_argument(
         "--model",
         metavar="PROVIDER/MODEL",
@@ -32,6 +36,9 @@ def main() -> int:
         help="go on with the last conversation in this folder",
     )
     args = parser.parse_args()
+    interactive = args.prompt is None
+    if args.go_on and interactive:
+        parser.error("--continue needs a prompt")
 
     try:
         # Only this one word is a command. "models?" is a prompt like any other.
@@ -39,14 +46,27 @@ def main() -> int:
             for name in list_models():
                 print(name)
             return 0
+        # Textual reads the keys from stdin, and draws on stderr
+        streams = (sys.stdin, sys.stdout, sys.stderr)
+        if interactive and not all(stream.isatty() for stream in streams):
+            print("Error: Without a prompt, gcode needs a terminal", file=sys.stderr)
+            return 1
         cwd = Path.cwd()
+        mode = "interactive" if interactive else "print"
         if args.go_on:
-            session_manager = SessionManager.continue_last(cwd, "print")
+            session_manager = SessionManager.continue_last(cwd, mode)
         else:
-            session_manager = SessionManager(cwd, "print")
+            session_manager = SessionManager(cwd, mode)
         name = session_manager.last_model if args.model is None else args.model
         model = select_model(name)
         session = AgentSession(model, cwd, session_manager)
+        if interactive:
+            # Loaded only here, so that Print Mode starts as fast as before
+            from gcode.coding_agent.interactive.interactive_mode import (
+                run_interactive_mode,
+            )
+
+            return asyncio.run(run_interactive_mode(session, cwd))
         return asyncio.run(run_print_mode(session, args.prompt))
     except (ConfigError, SessionError) as error:
         print(f"Error: {error}", file=sys.stderr)

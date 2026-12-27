@@ -1,0 +1,73 @@
+"""Runs the real gcode in a pseudo-terminal, like a terminal window does."""
+
+import fcntl
+import os
+import pty
+import re
+import select
+import struct
+import subprocess
+import termios
+import time
+
+from conftest import GCODE, Gcode
+
+# The codes that Textual puts between the words
+CODES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b.")
+
+
+class Terminal:
+    def __init__(self, gcode: Gcode, *args: str, without: str = "") -> None:
+        """`without` names a stream that is not connected to the terminal."""
+        # The test holds one end. gcode gets the other one, and takes it for a terminal.
+        self._our_end, its_end = pty.openpty()
+        rows, columns = 40, 100
+        size = struct.pack("HHHH", rows, columns, 0, 0)
+        fcntl.ioctl(its_end, termios.TIOCSWINSZ, size)
+        self.process = subprocess.Popen(
+            [GCODE, *args],
+            cwd=gcode.cwd,
+            env=gcode.env | {"TERM": "xterm-256color"},
+            stdin=subprocess.DEVNULL if without == "stdin" else its_end,
+            stdout=subprocess.DEVNULL if without == "stdout" else its_end,
+            stderr=subprocess.DEVNULL if without == "stderr" else its_end,
+            text=True,
+        )
+        gcode.processes.append(self.process)
+        os.close(its_end)
+        self._received = b""
+
+    @property
+    def output(self) -> str:
+        """All that gcode has written so far, with its codes."""
+        return self._received.decode(errors="replace")
+
+    def press(self, keys: str) -> None:
+        """Send keys as a terminal does: Enter is \\r, and Ctrl+D is \\x04."""
+        os.write(self._our_end, keys.encode())
+
+    def wait_for(self, text: str) -> None:
+        """Wait until gcode has written the text."""
+        deadline = time.monotonic() + 20
+        while text not in CODES.sub("", self.output):
+            assert time.monotonic() < deadline, f"No {text!r} in {self.output!r}"
+            assert self._read(), f"gcode ended without {text!r}: {self.output!r}"
+
+    def wait_for_exit(self) -> int:
+        """Wait until gcode has ended, and return its exit code."""
+        # It cannot end before somebody has read all that it writes
+        while self._read():
+            pass
+        return self.process.wait(timeout=20)
+
+    def _read(self) -> bool:
+        """Read what is there. Return False when there will never be more."""
+        if not select.select([self._our_end], [], [], 0.1)[0]:
+            return self.process.poll() is None
+        try:
+            data = os.read(self._our_end, 64 * 1024)
+        except OSError:
+            # Linux says it this way
+            return False
+        self._received += data
+        return data != b""

@@ -47,12 +47,20 @@ class AgentSession:
         """The conversation so far."""
         return self._agent.messages
 
+    @property
+    def is_running(self) -> bool:
+        """True while a Run is going on. Only the Agent knows, so ask here every time."""
+        return self._agent.is_running
+
     def subscribe(self, listener: AgentEventSink) -> None:
         """Call `listener` with every Agent Event. It has to be quick: the Run waits."""
         self._listeners.append(listener)
 
     async def prompt(self, text: str) -> None:
         """Carry out one Run, and save it in the Session while it happens."""
+        if self.is_running:
+            # The Agent would refuse it too, but only after start_run() has written
+            raise RuntimeError("A Run is already going on")
         self._session_manager.start_run(self.model, self._system_prompt, self._tools)
         await self._agent.prompt(text, self.model)
 

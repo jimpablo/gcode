@@ -8,6 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from gcode.ai.types import Api, Model
 from gcode.coding_agent.paths import gcode_home
 
+# Said after a reply that reached the length limit
+CUT_OFF_HINT = (
+    "The answer was cut off because it got too long. "
+    "To allow longer ones, raise maxTokens in models.json."
+)
+
 
 class ConfigError(Exception):
     """models.json cannot be used as it is."""
