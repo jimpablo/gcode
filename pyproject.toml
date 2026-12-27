@@ -20,10 +20,16 @@ build-backend = "uv_build"
 dev = [
     "import-linter>=2.18",
     "pytest>=9.2.0",
+    "pytest-timeout>=2.4.0",
     "pytest-xdist>=3.9.0",
     "ruff>=0.17.8",
     "ty>=1.5.0",
 ]
+
+[tool.pytest.ini_options]
+# A test that hangs fails after this many seconds. Some tests have a limit of 30 seconds
+# of their own with a clearer error, so this one has to be longer.
+timeout = 60
 
 # Listed from top to bottom: a layer may import the ones below it, never the ones above
 [tool.importlinter]
