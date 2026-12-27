@@ -9,8 +9,8 @@ import contextlib
 import json
 import threading
 from collections import deque
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Self
 
@@ -26,7 +26,10 @@ class Request:
 
 @dataclass
 class Reply:
-    """One lined-up answer: an HTTP status and the pieces of its body."""
+    """One lined-up answer: an HTTP status and the pieces of its body.
+
+    With status 0 the server says nothing, and closes the connection.
+    """
 
     status: int
     content_type: str
@@ -35,6 +38,9 @@ class Reply:
     pieces: list[bytes | threading.Event]
     # The server waits for this one before it sends anything at all
     waits_before_start: threading.Event | None = None
+    headers: Mapping[str, str] = field(default_factory=dict)
+    # The connection breaks after the last piece, and gcode can tell that more was coming
+    breaks: bool = False
 
 
 @dataclass
@@ -87,6 +93,8 @@ class FakeServer:
         omits_final_usage: bool = False,
         overlapping_tool_calls: bool = False,
         cut_off: bool = False,
+        breaks: bool = False,
+        error: str = "",
         waits_before_start: threading.Event | None = None,
         waits_before_end: threading.Event | None = None,
     ) -> None:
@@ -105,7 +113,11 @@ class FakeServer:
         - `omits_final_usage`: the last event has no token counts at all.
         - `overlapping_tool_calls`: the next Tool Call starts before the last one has
           stopped.
-        - `cut_off`: the connection closes before the answer is finished.
+
+        These are for an answer that goes wrong before it is finished:
+        - `cut_off`: it just ends, as if that was all.
+        - `breaks`: the connection is lost.
+        - `error`: the server reports this error.
 
         The server waits for `waits_before_start` before it sends anything, and for
         `waits_before_end` after the last part.
@@ -151,12 +163,15 @@ class FakeServer:
         ]
         if waits_before_end:
             pieces.append(waits_before_end)
-        if cut_off:
+        if cut_off or breaks or error:
             pieces.pop()
+            if error:
+                details = {"type": "overloaded_error", "message": error}
+                pieces.append(_sse("error", error=details))
         else:
             pieces += [_sse("message_delta", **last_event), _sse("message_stop")]
         self._replies.append(
-            Reply(200, "text/event-stream", pieces, waits_before_start)
+            Reply(200, "text/event-stream", pieces, waits_before_start, breaks=breaks)
         )
 
     def call_tools(
@@ -165,9 +180,18 @@ class FakeServer:
         """Line up a reply that only asks for tools. `options` are the ones of `say`."""
         self.say(tool_calls=calls, **options)
 
-    def fail(self, status: int, message: str) -> None:
-        """Line up an HTTP error."""
-        self._replies.append(_error_reply(status, message))
+    def fail(
+        self,
+        status: int,
+        message: str,
+        headers: Mapping[str, str] = {"retry-after-ms": "1"},
+    ) -> None:
+        """Line up an HTTP error. It lets gcode ask again at once, to keep tests fast."""
+        self._replies.append(_error_reply(status, message, headers))
+
+    def hang_up(self) -> None:
+        """Line up a connection that is lost before the server says anything."""
+        self._replies.append(Reply(0, "", []))
 
     def _next_reply(self, request: Request) -> Reply:
         """Remember the request, and use up one reply for it."""
@@ -196,12 +220,17 @@ class FakeServer:
                 reply = server._next_reply(request)
                 if reply.waits_before_start:
                     server._wait_for(reply.waits_before_start)
+                if reply.status == 0:
+                    return
                 # gcode hangs up halfway when it is stopped
                 with contextlib.suppress(ConnectionError):
                     self.send_response(reply.status)
                     self.send_header("Content-Type", reply.content_type)
-                    # Without this, gcode waits half a second before it asks again
-                    self.send_header("retry-after-ms", "1")
+                    if reply.breaks:
+                        # Promise more than there is
+                        self.send_header("Content-Length", "1000000")
+                    for name, value in reply.headers.items():
+                        self.send_header(name, value)
                     self.end_headers()
                     for piece in reply.pieces:
                         if isinstance(piece, threading.Event):
@@ -283,7 +312,9 @@ def _format_blocks(
     return result + late_stops
 
 
-def _error_reply(status: int, message: str) -> Reply:
+def _error_reply(
+    status: int, message: str, headers: Mapping[str, str] | None = None
+) -> Reply:
     error = {"type": "invalid_request_error", "message": message}
     body = json.dumps({"type": "error", "error": error}).encode()
-    return Reply(status, "application/json", [body])
+    return Reply(status, "application/json", [body], headers=headers or {})

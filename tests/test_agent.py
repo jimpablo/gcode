@@ -11,6 +11,7 @@ from gcode.agent.agent import Agent
 from gcode.agent.types import (
     AgentEvent,
     AgentTool,
+    AutoRetryStartEvent,
     BeforeToolCall,
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
@@ -130,6 +131,9 @@ def assert_complete(events: list[AgentEvent]) -> None:
     """Check that everything that starts also ends, and that agent_end comes last."""
     open_starts = []
     for event in events:
+        if event.type == "auto_retry_start":
+            # The next message_start says that the wait is over
+            continue
         if event.type.endswith("_start"):
             open_starts.append(event.type)
         elif event.type.endswith("_end"):
@@ -173,6 +177,123 @@ def test_run_ends_with_agent_end_when_the_model_fails(faux: Faux):
         "turn_end",
         "agent_end",
     ]
+
+
+def test_failed_request_is_sent_again_in_the_same_turn(faux: Faux, waits: list[float]):
+    faux.fail("the connection closed", can_retry=True)
+    faux.say("Hello")
+
+    events = run(Agent(faux.stream, "", []), "Say hi", faux)
+
+    assert [describe(event) for event in events] == [
+        "agent_start",
+        "turn_start",
+        "message_start user",
+        "message_end user",
+        "message_start assistant",
+        "message_end assistant",
+        "auto_retry_start",
+        "message_start assistant",
+        "message_update text_delta",
+        "message_end assistant",
+        "turn_end",
+        "agent_end",
+    ]
+    assert events[6] == AutoRetryStartEvent(
+        attempt=1, max_attempts=3, delay_ms=2000, error_message="the connection closed"
+    )
+    assert waits == [2]
+
+
+def test_run_ends_when_the_third_retry_fails(faux: Faux, waits: list[float]):
+    for number in range(1, 5):
+        faux.fail(f"busy {number}", can_retry=True)
+    agent = Agent(faux.stream, "", [])
+
+    events = run(agent, "Say hi", faux)
+
+    assert waits == [2, 4, 8]
+    assert [event for event in events if event.type == "auto_retry_start"] == [
+        AutoRetryStartEvent(
+            attempt=attempt, max_attempts=3, delay_ms=delay_ms, error_message=error
+        )
+        for attempt, delay_ms, error in [
+            (1, 2000, "busy 1"),
+            (2, 4000, "busy 2"),
+            (3, 8000, "busy 3"),
+        ]
+    ]
+    assert [event.type for event in events[-3:]] == [
+        "message_end",
+        "turn_end",
+        "agent_end",
+    ]
+    tries = agent.messages[1:]
+    assert [reply.retries for reply in tries if reply.role == "assistant"] == [
+        0,
+        1,
+        2,
+        3,
+    ]
+    # Only the last error says how often gcode asked
+    assert [reply.error_message for reply in tries if reply.role == "assistant"] == [
+        "busy 1",
+        "busy 2",
+        "busy 3",
+        "busy 4 (gcode asked 4 times)",
+    ]
+
+
+def test_count_starts_again_after_a_good_reply(faux: Faux, waits: list[float]):
+    faux.fail("busy", can_retry=True)
+    faux.fail("busy", can_retry=True)
+    faux.call_tools(("echo", {"text": "Hello"}))
+    faux.fail("busy", can_retry=True)
+    faux.say("Done")
+    agent = Agent(faux.stream, "", [echo_tool(say_it_back)])
+
+    events = run(agent, "Go", faux)
+
+    assert waits == [2, 4, 2]
+    replies = [message for message in agent.messages if message.role == "assistant"]
+    assert [reply.retries for reply in replies] == [0, 1, 2, 0, 1]
+    assert_complete(events)
+    assert [event.type for event in events].count("turn_start") == 2
+
+
+def test_abort_ends_the_wait_at_once(faux: Faux):
+    faux.fail("busy", can_retry=True)
+    agent = Agent(faux.stream, "", [])
+    events: list[AgentEvent] = []
+
+    def listen(event: AgentEvent) -> None:
+        events.append(event)
+        if event.type == "auto_retry_start":
+            # A moment later, when gcode already waits
+            asyncio.get_running_loop().call_later(0.01, agent.abort)
+
+    async def carry_out() -> None:
+        # The wait would take 2 seconds
+        async with asyncio.timeout(1):
+            await agent.prompt("Go", faux.model)
+
+    agent.subscribe(listen)
+    asyncio.run(carry_out())
+
+    # The model is not asked again: faux has no more replies
+    assert [describe(event) for event in events[5:]] == [
+        "message_end assistant",
+        "auto_retry_start",
+        "message_start assistant",
+        "message_end assistant",
+        "turn_end",
+        "agent_end",
+    ]
+    reply = last_reply(agent)
+    assert reply.stop_reason == "aborted"
+    assert reply.content == []
+    assert reply.error_message is None
+    assert reply.retries is None
 
 
 def test_next_run_goes_on_after_a_crash(faux: Faux):

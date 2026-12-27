@@ -1,6 +1,7 @@
 """The loop that carries out one Run. It keeps nothing between Runs."""
 
 import asyncio
+import contextlib
 from collections.abc import Sequence
 
 from pydantic import BaseModel
@@ -10,6 +11,7 @@ from gcode.agent.types import (
     AgentEventSink,
     AgentStartEvent,
     AgentTool,
+    AutoRetryStartEvent,
     BeforeToolCall,
     MessageEndEvent,
     MessageStartEvent,
@@ -25,12 +27,18 @@ from gcode.ai.stopwatch import Stopwatch
 from gcode.ai.types import (
     AssistantMessage,
     Context,
+    ErrorEvent,
     Message,
     Model,
     ToolCall,
     ToolResultMessage,
     UserMessage,
 )
+
+# How often gcode asks again after a request failed. The numbers are the ones of pi.
+MAX_RETRIES = 3
+# Each wait is twice as long as the one before: 2, 4 and 8 seconds
+FIRST_RETRY_DELAY_MS = 2000
 
 
 async def run_agent_loop(
@@ -45,9 +53,9 @@ async def run_agent_loop(
 ) -> None:
     """Answer the prompt. `history` holds the messages from earlier Runs.
 
-    Every Turn asks the model once and runs the tools it wants. The Run is over
-    when the model wants no more tools. `before_tool_call` can block a tool, and
-    `emit` gets every Agent Event.
+    Every Turn gets one good reply from the model and runs the tools it wants. The Run
+    is over when the model wants no more tools, or when it still fails after the last
+    Retry. `before_tool_call` can block a tool, and `emit` gets every Agent Event.
 
     To abort the Run, cancel the task of this loop. The loop then stops what it is
     doing and still ends the Run in order. The last reply is marked as aborted, and the
@@ -66,7 +74,7 @@ async def run_agent_loop(
             messages=[*history, *new_messages],
             tools=tools,
         )
-        reply = await _ask_model(model, context, stream, emit)
+        reply = await _ask_with_retries(model, context, stream, emit)
         tool_results: list[ToolResultMessage] = []
         for call in reply.tool_calls:
             tool_results.append(
@@ -81,23 +89,66 @@ async def run_agent_loop(
     emit(AgentEndEvent(messages=new_messages))
 
 
-async def _ask_model(
+async def _ask_with_retries(
     model: Model, context: Context, stream: StreamFn, emit: AgentEventSink
 ) -> AssistantMessage:
-    """Get one reply from the model, and report it while it arrives."""
+    """Ask the model. When that fails and another try may help, wait and ask again.
+
+    Only the last reply is returned, but every one of them is reported.
+    """
+    retries = 0
+    while True:
+        reply, delay_ms = await _ask_model(model, context, stream, emit, retries)
+        if delay_ms is None:
+            return reply
+        retries += 1
+        emit(
+            AutoRetryStartEvent(
+                attempt=retries,
+                max_attempts=MAX_RETRIES,
+                delay_ms=delay_ms,
+                error_message=reply.error_message or "",
+            )
+        )
+        # An abort only ends the wait here. _ask_model then sees it, and does not ask.
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(delay_ms / 1000)
+
+
+async def _ask_model(
+    model: Model,
+    context: Context,
+    stream: StreamFn,
+    emit: AgentEventSink,
+    retries: int,
+) -> tuple[AssistantMessage, int | None]:
+    """Get one reply from the model, and report it while it arrives.
+
+    `retries` is how often gcode has asked before. Also return how long to wait before
+    asking again, or None when this reply is the last one.
+    """
     # Stays empty when the Run is aborted before the model is asked
     reply = AssistantMessage(provider=model.provider, api=model.api, model=model.id)
     started = False
+    delay_ms = None
     try:
         _raise_if_aborted()
         async for event in stream(model, context):
             match event.type:
                 case "start":
                     reply = event.partial
+                    reply.retries = retries
                     emit(MessageStartEvent(message=reply))
                     started = True
-                case "done" | "error":
+                case "done":
                     reply = event.message
+                case "error":
+                    reply = event.message
+                    delay_ms = _retry_delay_ms(event, retries)
+                    if delay_ms is None and retries:
+                        reply.error_message = (
+                            f"{reply.error_message} (gcode asked {retries + 1} times)"
+                        )
                 case _:
                     emit(
                         MessageUpdateEvent(message=reply, assistant_message_event=event)
@@ -107,7 +158,16 @@ async def _ask_model(
     if not started:
         emit(MessageStartEvent(message=reply))
     emit(MessageEndEvent(message=reply))
-    return reply
+    return reply, delay_ms
+
+
+def _retry_delay_ms(error: ErrorEvent, retries: int) -> int | None:
+    """Return how long to wait before asking again, or None to give up."""
+    if not error.can_retry or retries == MAX_RETRIES:
+        return None
+    if error.retry_after_ms is not None:
+        return error.retry_after_ms
+    return FIRST_RETRY_DELAY_MS * 2**retries
 
 
 async def _handle_tool_call(

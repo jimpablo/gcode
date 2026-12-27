@@ -16,6 +16,7 @@ from gcode.ai.types import (
     AssistantMessage,
     Message,
     Model,
+    TextContent,
     ToolCall,
     Usage,
 )
@@ -351,32 +352,120 @@ def test_empty_start_is_not_the_first_token(
     assert reply.time_to_first_token_ms >= 100
 
 
-def test_reply_records_how_often_it_was_asked_again(server: FakeServer):
-    server.fail(529, "busy")
-    server.fail(529, "still busy")
+def replies_in(messages: list[Message]) -> list[AssistantMessage]:
+    """Return what came from the model, with the tries that failed."""
+    return [message for message in messages if message.role == "assistant"]
+
+
+@pytest.mark.parametrize("status", [408, 409, 429, 500, 503, 529])
+def test_asks_again_after_this_status(server: FakeServer, status: int):
+    server.fail(status, "come back later")
     server.say("Hello")
 
-    reply = ask(server, "Say hi")[-1]
+    failed, reply = replies_in(ask(server, "Say hi"))
 
-    assert isinstance(reply, AssistantMessage)
+    assert failed.stop_reason == "error"
+    assert failed.error_message
+    assert "come back later" in failed.error_message
     assert reply.stop_reason == "stop"
-    assert reply.retries == 2
+    assert server.requests[1] == server.requests[0]
 
 
-def test_failed_reply_records_how_often_it_was_asked_again(server: FakeServer):
-    for _ in range(3):
-        server.fail(529, "busy")
+@pytest.mark.parametrize("status", [400, 401, 402, 403, 404, 413, 422])
+def test_does_not_ask_again_after_this_status(server: FakeServer, status: int):
+    server.fail(status, "never do that again")
 
-    reply = ask(server, "Say hi")[-1]
+    (failed,) = replies_in(ask(server, "Say hi"))
 
-    assert isinstance(reply, AssistantMessage)
-    assert reply.stop_reason == "error"
-    assert reply.retries == 2
-    assert reply.started_at is not None
-    assert reply.duration_ms is not None
+    assert failed.stop_reason == "error"
+    assert failed.error_message
+    assert "never do that again" in failed.error_message
+    # One try is what everyone expects, so the error does not count
+    assert "asked" not in failed.error_message
+
+
+@pytest.mark.parametrize(
+    ("headers", "seconds"),
+    [
+        ({"retry-after": "7"}, 7),
+        ({"retry-after-ms": "1500"}, 1.5),
+        # The first one is more exact
+        ({"retry-after-ms": "1500", "retry-after": "2"}, 1.5),
+        ({"retry-after-ms": "soon", "retry-after": "7"}, 7),
+        # gcode does not read a date
+        ({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, 2),
+        ({}, 2),
+    ],
+)
+def test_waits_as_long_as_the_server_says(
+    server: FakeServer, waits: list[float], headers: dict[str, str], seconds: float
+):
+    server.fail(429, "busy", headers)
+    server.say("Hello")
+
+    ask(server, "Say hi")
+
+    assert waits == [seconds]
+
+
+@pytest.mark.parametrize(
+    "what_goes_wrong", [{"breaks": True}, {"cut_off": True}, {"error": "Overloaded"}]
+)
+def test_asks_again_when_the_reply_fails_halfway(
+    server: FakeServer, waits: list[float], what_goes_wrong: dict
+):
+    call = ("read", {"path": "hello.py"})
+    server.say("Hel", tool_calls=[call], input_tokens=11, **what_goes_wrong)
+    server.say("Hello")
+    server.say("Bye")
+
+    messages = ask(server, "Say hi", "Thanks")
+
+    failed, reply, _ = replies_in(messages)
+    # The Session gets what did arrive
+    assert failed.content[0] == TextContent(text="Hel")
+    assert failed.usage.input == 11
+    assert failed.stop_reason == "error"
+    assert failed.started_at is not None
+    assert failed.duration_ms is not None
+    assert failed.time_to_first_token_ms is not None
+    assert reply.stop_reason == "stop"
+    assert waits == [2]
+    # But the model hears nothing about it, not even in the next Run
+    assert server.requests[1] == server.requests[0]
+    assert server.requests[2].body["messages"] == [
+        {"role": "user", "content": "Say hi"},
+        {"role": "assistant", "content": [{"type": "text", "text": "Hello"}]},
+        {"role": "user", "content": "Thanks"},
+    ]
+
+
+def test_asks_again_when_the_connection_is_lost_before_the_reply(
+    server: FakeServer, waits: list[float]
+):
+    server.hang_up()
+    server.say("Hello")
+
+    failed, reply = replies_in(ask(server, "Say hi"))
+
+    assert failed.stop_reason == "error"
     # Nothing arrived, so nobody knows these
-    assert reply.time_to_first_token_ms is None
-    assert reply.response_id is None
+    assert failed.time_to_first_token_ms is None
+    assert failed.response_id is None
+    assert reply.stop_reason == "stop"
+    assert waits == [2]
+
+
+def test_asks_again_when_there_is_no_connection(waits: list[float]):
+    with FakeServer() as server:
+        model = fake_model(server)
+    # The server has stopped, so nobody listens there anymore
+    agent = Agent(stream, "", [])
+
+    asyncio.run(agent.prompt("Say hi", model))
+
+    assert [reply.retries for reply in replies_in(agent.messages)] == [0, 1, 2, 3]
+    assert waits == [2, 4, 8]
 
 
 def test_reply_aborted_before_it_begins_records_what_is_known(server: FakeServer):
@@ -388,7 +477,8 @@ def test_reply_aborted_before_it_begins_records_what_is_known(server: FakeServer
     async def abort_early() -> None:
         async with asyncio.timeout(TIME_LIMIT):
             run = asyncio.create_task(agent.prompt("Go", fake_model(server)))
-            await asyncio.to_thread(server.is_waiting.wait)
+            # With a limit of its own: a thread cannot be cancelled
+            assert await asyncio.to_thread(server.is_waiting.wait, TIME_LIMIT)
             agent.abort()
             await run
 
@@ -411,19 +501,6 @@ def test_reply_records_that_it_got_too_long(server: FakeServer):
 
     assert isinstance(reply, AssistantMessage)
     assert reply.stop_reason == "length"
-
-
-def test_next_run_leaves_a_failed_reply_out(server: FakeServer):
-    # Its Tool Call never ran, so the model hears nothing about it either
-    server.say("Hel", tool_calls=[("read", {"path": "hello.py"})], cut_off=True)
-    server.say("Hello")
-
-    ask(server, "Say hi", "Try again")
-
-    assert server.requests[1].body["messages"] == [
-        {"role": "user", "content": "Say hi"},
-        {"role": "user", "content": "Try again"},
-    ]
 
 
 def abort_in_a_tool_call(agent: Agent, server: FakeServer) -> None:

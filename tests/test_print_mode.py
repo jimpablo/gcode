@@ -79,17 +79,6 @@ def test_model_error_goes_to_stderr(gcode: Gcode, server: FakeServer):
     assert "Traceback" not in result.stderr
 
 
-def test_answer_cut_off_halfway_is_an_error(gcode: Gcode, server: FakeServer):
-    gcode.write_models({"fake": provider(server, "model")})
-    server.say("Hel", cut_off=True)
-
-    result = gcode.run("Say hi")
-
-    assert result.returncode == 1
-    assert result.stdout == ""
-    assert result.stderr.startswith("Error: ")
-
-
 def test_answer_that_got_too_long_is_an_error(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     server.say("Once upon a", stop_reason="max_tokens")

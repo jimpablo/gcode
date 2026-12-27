@@ -1,15 +1,10 @@
 """Talks to a model in the Anthropic Messages format."""
 
+import contextlib
 import json
 from collections.abc import AsyncIterator
-from typing import Any
 
-from anthropic import (
-    APIRequest,
-    AsyncAnthropic,
-    AsyncAPIResponse,
-    AsyncCallNext,
-)
+from anthropic import APIConnectionError, APIStatusError, AsyncAnthropic
 from anthropic.types import (
     MessageDeltaUsage,
     MessageParam,
@@ -63,6 +58,7 @@ async def stream_anthropic_messages(
         model=model.id,
         started_at=stopwatch.started_at,
     )
+    failure: Exception | None = None
     # Before the request, so that an abort at any time finds here what is known by then
     yield StartEvent(partial=reply)
     try:
@@ -75,14 +71,19 @@ async def stream_anthropic_messages(
     except Exception as error:  # noqa: BLE001
         # Whatever went wrong, the caller gets an event and never an exception. Being
         # cancelled is not an error: that goes through, and closes the connection.
+        failure = error
         reply.stop_reason = "error"
         # Some Providers repeat the key when they refuse it
         reply.error_message = str(error).replace(model.api_key, "[API key]")
     finally:
         # An abort comes by here too
         reply.duration_ms = stopwatch.elapsed_ms()
-    if reply.failed:
-        yield ErrorEvent(message=reply)
+    if failure:
+        yield ErrorEvent(
+            message=reply,
+            can_retry=_can_retry(failure),
+            retry_after_ms=_read_retry_after(failure),
+        )
     else:
         yield DoneEvent(message=reply)
 
@@ -97,15 +98,9 @@ async def _read_reply(
     # The arguments of a Tool Call arrive as pieces of one JSON text
     arguments: dict[int, str] = {}
 
-    async def count_retries(
-        request: APIRequest, call_next: AsyncCallNext
-    ) -> AsyncAPIResponse[Any]:
-        # The library sends a failed request again by itself, and comes by here each time
-        reply.retries = request.retries_taken
-        return await call_next(request)
-
+    # The library would also send a failed request again, but only the Agent layer does that
     async with AsyncAnthropic(
-        api_key=model.api_key, base_url=model.base_url, middleware=[count_retries]
+        api_key=model.api_key, base_url=model.base_url, max_retries=0
     ) as client:
         events = await client.messages.create(
             model=model.id,
@@ -164,6 +159,33 @@ async def _read_reply(
                         reply.stop_reason = STOP_REASONS[reason]
                     elif reason:
                         raise RuntimeError(f"The model stopped early: {reason}")
+
+
+def _can_retry(error: Exception) -> bool:
+    """Say whether the same request may work when it is sent again.
+
+    Never look at the text of the error: each Provider has its own words.
+    """
+    if isinstance(error, APIStatusError):
+        # An error in the middle of a reply still has the status 200. The server had
+        # accepted the request, so there is nothing wrong with it.
+        return (
+            error.response.is_success
+            or error.status_code in (408, 409, 429)
+            or error.status_code >= 500
+        )
+    # ConnectionError is the one from above: the reply just ended
+    return isinstance(error, APIConnectionError | ConnectionError)
+
+
+def _read_retry_after(error: Exception) -> int | None:
+    """Return how many milliseconds the server wants us to wait, if it says so."""
+    if isinstance(error, APIStatusError):
+        for name, factor in (("retry-after-ms", 1), ("retry-after", 1000)):
+            # It can be missing, or a date
+            with contextlib.suppress(KeyError, ValueError):
+                return round(float(error.response.headers[name]) * factor)
+    return None
 
 
 def _record_first_token(reply: AssistantMessage, stopwatch: Stopwatch) -> None:

@@ -80,7 +80,8 @@ class AssistantMessage(BaseModel):
     # What the Provider says: which model really answered, and its id for this reply
     response_model: str | None = None
     response_id: str | None = None
-    # How often the request had to be sent again. None when it was never sent.
+    # How often gcode had asked the same before: 0 for the first try. The Agent layer
+    # counts it. None when the model was not asked.
     retries: int | None = None
     # When gcode began to ask, and how long it took from there
     started_at: datetime | None = None
@@ -175,6 +176,10 @@ class ErrorEvent(BaseModel):
 
     type: Literal["error"] = "error"
     message: AssistantMessage
+    # True when the same request may work if it is sent again
+    can_retry: bool
+    # How long the server wants us to wait before that. None when it does not say.
+    retry_after_ms: int | None = None
 
 
 # Every reply begins with a StartEvent, and ends with exactly one DoneEvent or ErrorEvent.
