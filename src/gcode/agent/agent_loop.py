@@ -68,7 +68,7 @@ async def run_agent_loop(
         )
         reply = await _ask_model(model, context, stream, emit)
         tool_results: list[ToolResultMessage] = []
-        for call in _get_tool_calls(reply):
+        for call in reply.tool_calls:
             tool_results.append(
                 await _handle_tool_call(call, reply, tools, before_tool_call, emit)
             )
@@ -108,13 +108,6 @@ async def _ask_model(
         emit(MessageStartEvent(message=reply))
     emit(MessageEndEvent(message=reply))
     return reply
-
-
-def _get_tool_calls(reply: AssistantMessage) -> list[ToolCall]:
-    # A failed reply may stop in the middle of a Tool Call, so none of them count
-    if reply.failed:
-        return []
-    return [part for part in reply.content if part.type == "toolCall"]
 
 
 async def _handle_tool_call(

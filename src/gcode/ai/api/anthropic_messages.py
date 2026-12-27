@@ -275,8 +275,8 @@ def _to_api_messages(messages: list[Message], model: Model) -> list[MessageParam
 def _add_missing_results(messages: list[Message]) -> list[Message]:
     """Make up a Tool Result for each Tool Call that has none.
 
-    That happens when gcode was killed, or broke, before the tool had finished. Without
-    a result the Provider refuses the request.
+    One is missing when gcode was killed, or broke, before it was saved. Without it the
+    Provider refuses the request.
     """
     result: list[Message] = []
     unanswered: dict[str, ToolCall] = {}
@@ -299,10 +299,8 @@ def _add_missing_results(messages: list[Message]) -> list[Message]:
                     )
                 )
             unanswered = {}
-            if message.role == "assistant" and not message.failed:
-                unanswered = {
-                    part.id: part for part in message.content if part.type == "toolCall"
-                }
+            if message.role == "assistant":
+                unanswered = {call.id: call for call in message.tool_calls}
         result.append(message)
     return result
 

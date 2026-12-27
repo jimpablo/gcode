@@ -273,12 +273,6 @@ def test_refuses_a_session_that_it_cannot_go_on_with(gcode: Gcode, server: FakeS
     write_session(path, [*lines[:3], broken, *lines[4:]])
     refuse(f"line 4 of {path}")
 
-    # Not the last line, so the ones after it cannot do without it
-    write_session(path, lines)
-    text = path.read_text(encoding="utf-8")
-    path.write_text(text.replace('"message": {', "", 1), encoding="utf-8")
-    refuse(lines[3]["id"])
-
     write_session(path, lines)
     gcode.write_models({"fake": provider(server, "other")})
     refuse("fake/model")

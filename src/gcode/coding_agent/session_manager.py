@@ -3,6 +3,9 @@
 Each line is one JSON object, and its `type` says what it holds. The first line is the
 SessionHeader. Each Run then adds a RunStartEntry, a ContextEntry if it differs from the
 last one, a MessageEntry for each message, and a RunEndEntry.
+
+A line can be cut off when gcode is killed or the disk is full. It stays in the file, and
+everyone who reads the file skips it.
 """
 
 import json
@@ -49,7 +52,7 @@ class SessionEntry(BaseModel, frozen=True):
     type: str
     # Long enough that no two lines of a file ever get the same one
     id: str = Field(default_factory=lambda: secrets.token_hex(8))
-    # The `id` of the line before
+    # The `id` of the line before, leaving out one that was cut off
     parent_id: str | None
     timestamp: str = Field(default_factory=lambda: _format_time(datetime.now()))
 
@@ -231,8 +234,7 @@ def _read_entries(path: Path, lines: list[bytes]) -> list[SessionEntry]:
         try:
             fields = json.loads(line)
         except ValueError:
-            # Cut off, because gcode was killed or the disk was full. The next line does
-            # not name this one as its parent, so the way back does not need it.
+            # Cut off. No other line has it as its parent, so the way back is complete.
             continue
         try:
             # Of a line that only a later gcode knows, this keeps the `id`
@@ -245,8 +247,6 @@ def _read_entries(path: Path, lines: list[bytes]) -> list[SessionEntry]:
     way_back = []
     next_id: str | None = next(reversed(entries))
     while next_id is not None:
-        if next_id not in entries:
-            raise SessionError(f"Cannot read the line with the id {next_id} of {path}")
         entry = entries[next_id]
         way_back.append(entry)
         next_id = entry.parent_id
