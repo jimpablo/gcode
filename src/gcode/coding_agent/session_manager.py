@@ -17,7 +17,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from gcode.agent.types import AgentEvent
 from gcode.ai.types import Message, Model, StopReason, Tool
 from gcode.coding_agent.paths import gcode_home
 
@@ -141,20 +140,15 @@ class SessionManager:
             )
         )
 
-    def save_event(self, event: AgentEvent) -> None:
-        """Save what an Agent Event adds to the Session. Most of them add nothing."""
-        if event.type == "message_end":
-            self._add(MessageEntry(parent_id=self._last_id, message=event.message))
-        elif event.type == "agent_end":
-            reply = event.messages[-1]
-            assert reply.role == "assistant"
-            self._add(
-                RunEndEntry(
-                    parent_id=self._last_id,
-                    stop_reason=reply.stop_reason,
-                    error=reply.error_message,
-                )
-            )
+    def append_message(self, message: Message) -> None:
+        """Write down one complete message."""
+        self._add(MessageEntry(parent_id=self._last_id, message=message))
+
+    def end_run(self, stop_reason: StopReason | None, error: str | None) -> None:
+        """Write down how the Run ended."""
+        self._add(
+            RunEndEntry(parent_id=self._last_id, stop_reason=stop_reason, error=error)
+        )
 
     def _add(self, entry: SessionEntry) -> None:
         assert self._path is not None
