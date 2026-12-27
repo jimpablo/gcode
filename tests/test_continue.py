@@ -101,26 +101,21 @@ def test_takes_the_session_that_was_written_to_last(gcode: Gcode, server: FakeSe
 
 def test_session_of_another_folder_is_never_used(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
-    work, practice = gcode.project / "work/shop", gcode.project / "practice/shop"
-    paths = []
-    for cwd in (work, practice):
-        cwd.mkdir(parents=True)
-        gcode.cwd = cwd
-        assert_refused(gcode.run("--continue", "Go on"), str(cwd))
+    # The Sessions of these two are saved in the same place
+    for name in ("work/shop", "work-shop"):
+        gcode.cwd = gcode.project / name
+        gcode.cwd.mkdir(parents=True)
+        assert_refused(gcode.run("--continue", "Go on"), str(gcode.cwd))
         server.say("Hello")
-        gcode.run(f"This is {cwd.parent.name}")
-        paths += [
-            path for path in gcode.settings.glob("sessions/*/*") if path not in paths
-        ]
-    # As if both paths had the same hash. The copy is the newer file.
-    work_session, practice_session = paths
-    copy = practice_session.with_name(work_session.name)
-    copy.write_bytes(work_session.read_bytes())
+        gcode.run(f"This is {name}")
+    assert len(list(gcode.settings.glob("sessions/*"))) == 1
 
+    # Its Session is not the last one there
+    gcode.cwd = gcode.project / "work/shop"
     server.say("Hello")
     gcode.run("--continue", "Go on")
 
-    assert asked(server) == ["This is practice", "Go on"]
+    assert asked(server) == ["This is work/shop", "Go on"]
 
 
 def test_session_without_a_run_is_not_used(gcode: Gcode, server: FakeServer):

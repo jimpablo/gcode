@@ -5,7 +5,6 @@ SessionHeader. Each Run then adds a RunStartEntry, a ContextEntry if it differs 
 last one, a MessageEntry for each message, and a RunEndEntry.
 """
 
-import hashlib
 import json
 import platform
 import secrets
@@ -209,7 +208,7 @@ def _find_last_session(cwd: Path) -> tuple[Path, list[str]]:
         # When the disk is full right at the start, there is a file without a Run
         if len(lines) < 2:
             continue
-        # Two folders can have the same hash
+        # Another folder can have the same name here, see _session_folder
         if json.loads(lines[0])["cwd"] == str(cwd):
             return path, lines
     raise SessionError(f"There is no conversation to go on with in {cwd}")
@@ -245,10 +244,12 @@ def _read_entries(path: Path, lines: list[str]) -> list[SessionEntry]:
 
 
 def _session_folder(cwd: Path) -> Path:
-    """Name the folder for the Sessions of `cwd`: sessions/<folder name>-<hash>"""
-    # The hash keeps folders with the same name apart
-    path_hash = hashlib.sha256(bytes(cwd)).hexdigest()[:6]
-    return gcode_home() / "sessions" / f"{cwd.name}-{path_hash}"
+    """Name the folder for the Sessions of `cwd`, like pi: /work/shop is --work-shop--
+
+    /work-shop gets the same one. So look at the `cwd` in a file before using it.
+    """
+    name = str(cwd).removeprefix("/").replace("/", "-")
+    return gcode_home() / "sessions" / f"--{name}--"
 
 
 def _create_file(cwd: Path) -> Path:
