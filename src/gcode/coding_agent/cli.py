@@ -8,7 +8,7 @@ from pathlib import Path
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.model_config import ConfigError, list_models, select_model
 from gcode.coding_agent.print_mode import run_print_mode
-from gcode.coding_agent.session_file import SessionError, SessionFile
+from gcode.coding_agent.session_manager import SessionError, SessionManager
 
 
 def main() -> int:
@@ -33,7 +33,7 @@ def main() -> int:
             return 0
         model = select_model(args.model)
         cwd = Path.cwd()
-        session = AgentSession(model, cwd, SessionFile(cwd, "print"))
+        session = AgentSession(model, cwd, SessionManager(cwd, "print"))
         return asyncio.run(run_print_mode(session, args.prompt))
     except (ConfigError, SessionError) as error:
         print(f"Error: {error}", file=sys.stderr)

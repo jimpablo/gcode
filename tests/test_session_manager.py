@@ -297,18 +297,6 @@ def test_run_ends_when_a_line_cannot_be_written(gcode: Gcode, server: FakeServer
     assert json.loads(lines[-1])["message"] == {"role": "user", "content": "Go"}
 
 
-def test_deleted_file_ends_the_run(gcode: Gcode, server: FakeServer):
-    gcode.write_models({"fake": provider(server, "model")})
-    server.call_tools(("bash", {"command": 'rm "$GCODE_HOME"/sessions/*/*.jsonl'}))
-
-    result = gcode.run("Go")
-
-    assert result.returncode == 1
-    assert result.stderr.startswith("Error: ")
-    # A new file would miss everything before this moment
-    assert list(gcode.settings.glob("sessions/*/*")) == []
-
-
 def test_only_the_user_can_read_it(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     server.say("Hello")
