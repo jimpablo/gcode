@@ -1,4 +1,4 @@
-"""The system prompt: tells the model who it is, and what it can do."""
+"""The system prompt: who the model is, what it can do, and the user's rules."""
 
 from pathlib import Path
 

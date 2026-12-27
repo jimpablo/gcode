@@ -114,12 +114,15 @@ def test_personal_file_comes_first(gcode: Gcode, server: FakeServer):
     assert system.index("Personal rule") < system.index("Project rule")
 
 
-def test_no_context_file_changes_nothing(gcode: Gcode, server: FakeServer):
-    # In the personal folder, only AGENTS.md counts
+def test_personal_claude_md_does_not_count(gcode: Gcode, server: FakeServer):
     personal = gcode.home / ".agents"
     personal.mkdir()
     (personal / "CLAUDE.md").write_text("Not for gcode", encoding="utf-8")
 
+    assert "Not for gcode" not in system_prompt(gcode, server)
+
+
+def test_no_context_file_changes_nothing(gcode: Gcode, server: FakeServer):
     system = system_prompt(gcode, server)
 
     assert system.endswith(f"\n\nCurrent folder: {gcode.project}")
