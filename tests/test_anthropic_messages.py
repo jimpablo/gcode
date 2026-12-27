@@ -414,7 +414,8 @@ def test_reply_records_that_it_got_too_long(server: FakeServer):
 
 
 def test_next_run_leaves_a_failed_reply_out(server: FakeServer):
-    server.say("Hel", cut_off=True)
+    # Its Tool Call never ran, so the model hears nothing about it either
+    server.say("Hel", tool_calls=[("read", {"path": "hello.py"})], cut_off=True)
     server.say("Hello")
 
     ask(server, "Say hi", "Try again")
@@ -425,38 +426,15 @@ def test_next_run_leaves_a_failed_reply_out(server: FakeServer):
     ]
 
 
-def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
+def abort_in_a_tool_call(agent: Agent, server: FakeServer) -> None:
+    """Start a Run, and abort it when the reply has some text and a Tool Call."""
     never_sent = threading.Event()
-    server.say("Hel", never_sent, "lo")
-    server.say("Hello")
-    agent = Agent(stream, "", [])
-
-    def listen(event: AgentEvent) -> None:
-        if event.type == "message_update" and len(agent.messages) == 1:
-            agent.abort()
-
-    async def run_twice() -> None:
-        agent.subscribe(listen)
-        async with asyncio.timeout(TIME_LIMIT):
-            await agent.prompt("Say hi", fake_model(server))
-        await agent.prompt("Try again", fake_model(server))
-
-    asyncio.run(run_twice())
-    never_sent.set()
-
-    assert server.requests[1].body["messages"] == [
-        {"role": "user", "content": "Say hi"},
-        {"role": "user", "content": "Try again"},
-    ]
-
-
-def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
-    never_sent = threading.Event()
-    server.call_tools(
-        ("read", {"path": "hello.py"}), input_tokens=11, waits_before_end=never_sent
+    server.say(
+        "Hel",
+        tool_calls=[("read", {"path": "hello.py"})],
+        input_tokens=11,
+        waits_before_end=never_sent,
     )
-    agent = Agent(stream, "", [])
-
     replies: list[AssistantMessage] = []
 
     def listen(event: AgentEvent) -> None:
@@ -466,15 +444,60 @@ def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
     async def abort_halfway() -> None:
         agent.subscribe(listen)
         async with asyncio.timeout(TIME_LIMIT):
-            run = asyncio.create_task(agent.prompt("Go", fake_model(server)))
+            run = asyncio.create_task(agent.prompt("Say hi", fake_model(server)))
             # The message grows while the reply arrives
-            while not replies or not replies[0].content:
+            while not replies or len(replies[0].content) < 2:
                 await asyncio.sleep(0.01)
             agent.abort()
             await run
 
     asyncio.run(abort_halfway())
     never_sent.set()
+
+
+def test_next_run_leaves_an_aborted_reply_out(server: FakeServer):
+    agent = Agent(stream, "", [])
+    abort_in_a_tool_call(agent, server)
+
+    server.say("Hello")
+    asyncio.run(agent.prompt("Try again", fake_model(server)))
+
+    assert server.requests[1].body["messages"] == [
+        {"role": "user", "content": "Say hi"},
+        {"role": "user", "content": "Try again"},
+    ]
+
+
+def test_next_run_goes_on_after_a_crash_in_a_tool_call(server: FakeServer):
+    server.call_tools(("read", {"path": "hello.py"}))
+    server.say("Hello")
+    agent = Agent(stream, "", [])
+
+    def broken_screen(event: AgentEvent) -> None:
+        if event.type == "tool_execution_end":
+            raise KeyError("oops")
+
+    async def run_twice() -> None:
+        agent.subscribe(broken_screen)
+        await agent.prompt("Read hello.py", fake_model(server))
+        await agent.prompt("Go on", fake_model(server))
+
+    asyncio.run(run_twice())
+
+    prompt, reply, tool_results, next_prompt = server.requests[1].body["messages"]
+    assert prompt["content"] == "Read hello.py"
+    assert reply["content"][0]["id"] == "call_1"
+    (tool_result,) = tool_results["content"]
+    assert tool_result["tool_use_id"] == "call_1"
+    assert tool_result["is_error"] is True
+    assert "may have partly run" in tool_result["content"]
+    assert next_prompt["content"] == "Go on"
+
+
+def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
+    agent = Agent(stream, "", [])
+
+    abort_in_a_tool_call(agent, server)
 
     reply = agent.messages[-1]
     assert isinstance(reply, AssistantMessage)
@@ -483,7 +506,7 @@ def test_aborted_reply_keeps_what_has_arrived(server: FakeServer):
     assert reply.response_id == "msg_fake"
     assert reply.duration_ms is not None
     assert reply.time_to_first_token_ms is not None
-    (call,) = reply.content
+    _, call = reply.content
     assert isinstance(call, ToolCall)
     assert call.name == "read"
 

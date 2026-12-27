@@ -3,9 +3,13 @@
 Each line is one JSON object, and its `type` says what it holds. The first line is the
 SessionHeader. Each Run then adds a RunStartEntry, a ContextEntry if it differs from the
 last one, a MessageEntry for each message, and a RunEndEntry.
+
+A line can be cut off when gcode is killed or the disk is full. It stays in the file, and
+everyone who reads the file skips it.
 """
 
 import json
+import os
 import platform
 import secrets
 from collections.abc import Sequence
@@ -48,7 +52,7 @@ class SessionEntry(BaseModel, frozen=True):
     type: str
     # Long enough that no two lines of a file ever get the same one
     id: str = Field(default_factory=lambda: secrets.token_hex(8))
-    # The `id` of the line before
+    # The `id` of the line before, leaving out one that was cut off
     parent_id: str | None
     timestamp: str = Field(default_factory=lambda: _format_time(datetime.now()))
 
@@ -203,11 +207,12 @@ def _find_last_session(cwd: Path) -> tuple[Path, list[bytes]]:
     paths = list(_session_folder(cwd).glob("*.jsonl"))
     paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in paths:
-        lines = path.read_bytes().splitlines()
-        # The first message is in line 4. When the disk is full right at the start, there
-        # is a file without one.
-        if len(lines) < 4:
+        data = path.read_bytes()
+        # The first message is in line 4. When gcode is killed, or the disk is full, right
+        # at the start, there is a file without one.
+        if data.count(b"\n") < 4:
             continue
+        lines = data.splitlines()
         header = json.loads(lines[0])
         # Another folder can have the same name here, see _session_folder
         if header["cwd"] != str(cwd):
@@ -228,6 +233,10 @@ def _read_entries(path: Path, lines: list[bytes]) -> list[SessionEntry]:
     for number, line in enumerate(lines[1:], start=2):
         try:
             fields = json.loads(line)
+        except ValueError:
+            # Cut off. No other line has it as its parent, so the way back is complete.
+            continue
+        try:
             # Of a line that only a later gcode knows, this keeps the `id`
             entry_class = ENTRY_CLASSES.get(fields.get("type"), SessionEntry)
             entry = entry_class.model_validate(fields)
@@ -285,7 +294,12 @@ def _write_line(path: Path, line: SessionHeader | SessionEntry) -> None:
     # or half an emoji. JSON has a way to write it: \udcff
     data = text.encode(errors="backslashreplace")
     try:
-        with path.open("ab") as file:
+        with path.open("a+b") as file:
+            # The last line may be cut off. Then start on a line of its own.
+            if file.tell() > 0:
+                file.seek(-1, os.SEEK_END)
+                if file.read(1) != b"\n":
+                    data = b"\n" + data
             file.write(data)
     except OSError as error:
         raise SessionError(f"Cannot save the Session in {path}: {error}") from error

@@ -97,6 +97,14 @@ class AssistantMessage(BaseModel):
         """True when the reply broke off, but not when it only got too long."""
         return self.stop_reason in ("error", "aborted", "crashed")
 
+    @property
+    def tool_calls(self) -> list[ToolCall]:
+        """The Tool Calls that need a Tool Result."""
+        # A failed reply may stop in the middle of a Tool Call, so none of them count
+        if self.failed:
+            return []
+        return [part for part in self.content if part.type == "toolCall"]
+
 
 class ToolResultMessage(BaseModel):
     """What came out of a Tool Call, good or bad."""
