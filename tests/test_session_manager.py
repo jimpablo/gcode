@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import resource
 import signal
 import stat
@@ -14,25 +13,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Gcode, provider, use_tool, wait_for_text
+from conftest import (
+    Gcode,
+    provider,
+    read_session,
+    session_path,
+    use_tool,
+    wait_for_text,
+)
 from fake_server import FakeServer
 
 # Where the gcode under test comes from
 CHECKOUT = Path(__file__).parents[1]
-
-
-def session_path(gcode: Gcode) -> Path:
-    """Find the file of the only Session."""
-    (path,) = (gcode.settings / "sessions").glob("*/*")
-    return path
-
-
-def read_session(gcode: Gcode) -> list[dict[str, Any]]:
-    """Read all lines of the only Session."""
-    # Not splitlines(): that also splits at characters that can be inside a message
-    lines = session_path(gcode).read_text(encoding="utf-8").split("\n")
-    assert lines.pop() == "", "The last line is not complete"
-    return [json.loads(line) for line in lines]
 
 
 def without_ids(line: dict[str, Any]) -> dict[str, Any]:
@@ -537,18 +529,18 @@ def test_prompt_with_a_broken_byte_is_saved_too(gcode: Gcode, server: FakeServer
     assert run_end["stop_reason"] == "error"
 
 
-def test_folders_with_the_same_name_are_kept_apart(gcode: Gcode, server: FakeServer):
+def test_folder_name_says_which_project_it_is(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     for parent in ("work", "practice"):
-        gcode.cwd = gcode.project / parent / "shop"
+        gcode.cwd = gcode.project / parent / "my shop"
         gcode.cwd.mkdir(parents=True)
         server.say("Hello")
         gcode.run("Say hi")
 
-    names = [path.name for path in (gcode.settings / "sessions").iterdir()]
-    assert len(names) == 2
-    for name in names:
-        assert re.fullmatch(r"shop-[0-9a-f]{6}", name)
+    names = sorted(path.name for path in (gcode.settings / "sessions").iterdir())
+    # The whole path, with a "-" for each "/"
+    start = "--" + "-".join(gcode.project.parts[1:])
+    assert names == [f"{start}-practice-my shop--", f"{start}-work-my shop--"]
 
 
 def test_file_name_has_the_time_and_the_id(gcode: Gcode, server: FakeServer):

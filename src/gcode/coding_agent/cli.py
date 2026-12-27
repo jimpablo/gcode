@@ -21,7 +21,15 @@ def main() -> int:
     parser.add_argument(
         "--model",
         metavar="PROVIDER/MODEL",
-        help="a model from models.json (default: the first one listed)",
+        help="a model from models.json (default: the first one listed; "
+        "with --continue, the last one used)",
+    )
+    parser.add_argument(
+        "-c",
+        "--continue",
+        dest="go_on",
+        action="store_true",
+        help="go on with the last conversation in this folder",
     )
     args = parser.parse_args()
 
@@ -31,9 +39,14 @@ def main() -> int:
             for name in list_models():
                 print(name)
             return 0
-        model = select_model(args.model)
         cwd = Path.cwd()
-        session = AgentSession(model, cwd, SessionManager(cwd, "print"))
+        if args.go_on:
+            session_manager = SessionManager.continue_last(cwd, "print")
+        else:
+            session_manager = SessionManager(cwd, "print")
+        name = session_manager.last_model if args.model is None else args.model
+        model = select_model(name)
+        session = AgentSession(model, cwd, session_manager)
         return asyncio.run(run_print_mode(session, args.prompt))
     except (ConfigError, SessionError) as error:
         print(f"Error: {error}", file=sys.stderr)

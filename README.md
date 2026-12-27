@@ -37,6 +37,7 @@ Start gcode in the directory where you want it to work:
 
 ```sh
 gcode "Change Hi to Hello in hello.py"             # do one task and print the answer
+gcode --continue "Now run it"                      # go on with the last conversation here
 gcode --model deepseek/deepseek-flash "Run tests"  # pick a model
 gcode models                                       # list your models
 gcode -h                                           # show all options
