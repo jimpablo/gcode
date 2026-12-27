@@ -75,6 +75,20 @@ class Gcode:
         return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
 
+def session_path(gcode: Gcode) -> Path:
+    """Find the file of the only Session."""
+    (path,) = (gcode.settings / "sessions").glob("*/*")
+    return path
+
+
+def read_session(gcode: Gcode) -> list[dict[str, Any]]:
+    """Read all lines of the only Session."""
+    # Not splitlines(): that also splits at characters that can be inside a message
+    lines = session_path(gcode).read_text(encoding="utf-8").split("\n")
+    assert lines.pop() == "", "The last line is not complete"
+    return [json.loads(line) for line in lines]
+
+
 def use_tool(
     gcode: Gcode, server: FakeServer, name: str, *calls: dict[str, Any]
 ) -> list[dict[str, Any]]:

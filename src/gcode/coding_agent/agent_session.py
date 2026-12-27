@@ -33,7 +33,12 @@ class AgentSession:
         ]
         context_files = load_context_files(cwd)
         self._system_prompt = build_system_prompt(self._tools, cwd, context_files)
-        self._agent = Agent(stream, self._system_prompt, self._tools)
+        self._agent = Agent(
+            stream,
+            self._system_prompt,
+            self._tools,
+            messages=session_manager.messages,
+        )
         self._agent.subscribe(self._handle_agent_event)
         self._listeners: list[AgentEventSink] = []
 

@@ -14,25 +14,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Gcode, provider, use_tool, wait_for_text
+from conftest import (
+    Gcode,
+    provider,
+    read_session,
+    session_path,
+    use_tool,
+    wait_for_text,
+)
 from fake_server import FakeServer
 
 # Where the gcode under test comes from
 CHECKOUT = Path(__file__).parents[1]
-
-
-def session_path(gcode: Gcode) -> Path:
-    """Find the file of the only Session."""
-    (path,) = (gcode.settings / "sessions").glob("*/*")
-    return path
-
-
-def read_session(gcode: Gcode) -> list[dict[str, Any]]:
-    """Read all lines of the only Session."""
-    # Not splitlines(): that also splits at characters that can be inside a message
-    lines = session_path(gcode).read_text(encoding="utf-8").split("\n")
-    assert lines.pop() == "", "The last line is not complete"
-    return [json.loads(line) for line in lines]
 
 
 def without_ids(line: dict[str, Any]) -> dict[str, Any]:

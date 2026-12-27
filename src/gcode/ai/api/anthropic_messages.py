@@ -110,7 +110,7 @@ async def _read_reply(
             model=model.id,
             max_tokens=model.max_tokens,
             system=context.system_prompt,
-            messages=_to_api_messages(context.messages),
+            messages=_to_api_messages(context.messages, model),
             tools=[_to_api_tool(tool) for tool in context.tools],
             stream=True,
         )
@@ -232,7 +232,7 @@ def _to_api_tool(tool: Tool) -> ToolParam:
     }
 
 
-def _to_api_messages(messages: list[Message]) -> list[MessageParam]:
+def _to_api_messages(messages: list[Message], model: Model) -> list[MessageParam]:
     result: list[MessageParam] = []
     tool_results: list[ToolResultBlockParam] = []
     for message in messages:
@@ -255,8 +255,13 @@ def _to_api_messages(messages: list[Message]) -> list[MessageParam]:
             result.append({"role": "user", "content": message.content})
         # A failed reply is not finished, so the model never sees it
         elif not message.failed:
+            source = (message.provider, message.api, message.model)
+            is_same_model = source == (model.provider, model.api, model.id)
             content = []
             for part in message.content:
+                # A signature is only good for the Model that made it
+                if part.type == "thinking" and not is_same_model:
+                    continue
                 # Some models send blank text, but Anthropic refuses to get it back
                 if part.type == "text" and not part.text.strip():
                     continue

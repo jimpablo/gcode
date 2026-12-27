@@ -1,8 +1,8 @@
 """Saves a conversation as a Session: a file that only ever grows.
 
 Each line is one JSON object, and its `type` says what it holds. The first line is the
-SessionHeader. Each Run then adds a RunStartEntry, a ContextEntry, a MessageEntry for
-each message, and a RunEndEntry.
+SessionHeader. Each Run then adds a RunStartEntry, a ContextEntry if it differs from the
+last one, a MessageEntry for each message, and a RunEndEntry.
 """
 
 import hashlib
@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field
 
@@ -103,8 +103,16 @@ class RunEndEntry(SessionEntry):
     error: str | None
 
 
+ENTRY_CLASSES: dict[str, type[SessionEntry]] = {
+    "run_start": RunStartEntry,
+    "context": ContextEntry,
+    "message": MessageEntry,
+    "run_end": RunEndEntry,
+}
+
+
 class SessionError(Exception):
-    """The Session cannot be saved."""
+    """The Session cannot be saved, or gcode cannot go on with it."""
 
 
 class SessionManager:
@@ -113,7 +121,22 @@ class SessionManager:
         self._mode = mode
         # There is no file before the first Run
         self._path: Path | None = None
+        # What the file holds so far
+        self.messages: list[Message] = []
+        # The Model of the last Run, named like `select_model` takes it
+        self.last_model: str | None = None
+        self._context: tuple[str, list[SavedTool]] | None = None
         self._last_id: str | None = None
+
+    @classmethod
+    def continue_last(cls, cwd: Path, mode: Mode) -> Self:
+        """Go on with the Session of `cwd` that was written to last."""
+        path, lines = _find_last_session(cwd)
+        manager = cls(cwd, mode)
+        manager._path = path
+        for entry in _read_entries(path, lines):
+            manager._remember(entry)
+        return manager
 
     def start_run(
         self, model: Model, system_prompt: str, tools: Sequence[Tool]
@@ -140,11 +163,14 @@ class SessionManager:
             )
             for tool in tools
         ]
-        self._add(
-            ContextEntry(
-                parent_id=self._last_id, system_prompt=system_prompt, tools=saved_tools
+        if self._context != (system_prompt, saved_tools):
+            self._add(
+                ContextEntry(
+                    parent_id=self._last_id,
+                    system_prompt=system_prompt,
+                    tools=saved_tools,
+                )
             )
-        )
 
     def append_message(self, message: Message) -> None:
         """Write down one complete message."""
@@ -159,21 +185,81 @@ class SessionManager:
     def _add(self, entry: SessionEntry) -> None:
         assert self._path is not None
         _write_line(self._path, entry)
+        self._remember(entry)
+
+    def _remember(self, entry: SessionEntry) -> None:
         self._last_id = entry.id
+        match entry:
+            case RunStartEntry():
+                self.last_model = f"{entry.provider}/{entry.model}"
+            case ContextEntry():
+                self._context = (entry.system_prompt, entry.tools)
+            case MessageEntry():
+                self.messages.append(entry.message)
+
+
+def _find_last_session(cwd: Path) -> tuple[Path, list[str]]:
+    """Return the file that was written to last, and its lines."""
+    paths = list(_session_folder(cwd).glob("*.jsonl"))
+    paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    for path in paths:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # Not splitlines(): that also splits at characters that can be inside a message
+        lines = text.removesuffix("\n").split("\n")
+        # When the disk is full right at the start, there is a file without a Run
+        if len(lines) < 2:
+            continue
+        # Two folders can have the same hash
+        if json.loads(lines[0])["cwd"] == str(cwd):
+            return path, lines
+    raise SessionError(f"There is no conversation to go on with in {cwd}")
+
+
+def _read_entries(path: Path, lines: list[str]) -> list[SessionEntry]:
+    """Read the lines of a Session, and return the ones that lead to the last one.
+
+    The way goes from the last line back to the first, by `parent_id`. So a later gcode
+    can return to an earlier line and go on from there, and this one still gets it right.
+    """
+    if json.loads(lines[0])["version"] > FORMAT_VERSION:
+        raise SessionError(f"A newer gcode saved the Session in {path}")
+
+    entries: dict[str, SessionEntry] = {}
+    for number, line in enumerate(lines[1:], start=2):
+        try:
+            fields = json.loads(line)
+            # Of a line that only a later gcode knows, this keeps the `id`
+            entry_class = ENTRY_CLASSES.get(fields.get("type"), SessionEntry)
+            entry = entry_class.model_validate(fields)
+        except ValueError as error:
+            raise SessionError(f"Cannot read line {number} of {path}") from error
+        entries[entry.id] = entry
+
+    way_back = []
+    next_id: str | None = next(reversed(entries))
+    while next_id is not None:
+        entry = entries[next_id]
+        way_back.append(entry)
+        next_id = entry.parent_id
+    return way_back[::-1]
+
+
+def _session_folder(cwd: Path) -> Path:
+    """Name the folder for the Sessions of `cwd`: sessions/<folder name>-<hash>"""
+    # The hash keeps folders with the same name apart
+    path_hash = hashlib.sha256(bytes(cwd)).hexdigest()[:6]
+    return gcode_home() / "sessions" / f"{cwd.name}-{path_hash}"
 
 
 def _create_file(cwd: Path) -> Path:
-    """Start a new Session: sessions/<folder name>-<hash>/<time>_<id>.jsonl"""
+    """Start a new Session: <time>_<id>.jsonl"""
     now = datetime.now()
     session_id = secrets.token_hex(4)
-    sessions = gcode_home() / "sessions"
-    # The hash keeps folders with the same name apart
-    path_hash = hashlib.sha256(bytes(cwd)).hexdigest()[:6]
-    folder = sessions / f"{cwd.name}-{path_hash}"
+    folder = _session_folder(cwd)
     path = folder / f"{now:%Y-%m-%dT%H-%M-%S}_{session_id}.jsonl"
     try:
         # Only the user may look inside: the file holds what the tools read
-        sessions.mkdir(mode=0o700, exist_ok=True)
+        folder.parent.mkdir(mode=0o700, exist_ok=True)
         folder.mkdir(mode=0o700, exist_ok=True)
         path.touch(mode=0o600, exist_ok=False)
     except OSError as error:

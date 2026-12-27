@@ -27,8 +27,10 @@ class Agent:
         system_prompt: str,
         tools: Sequence[AgentTool],
         before_tool_call: BeforeToolCall | None = None,
+        messages: Sequence[Message] = (),
     ) -> None:
-        self.messages: list[Message] = []
+        # The conversation goes on after these
+        self.messages = list(messages)
         self._stream = stream
         self._system_prompt = system_prompt
         self._tools = tools
