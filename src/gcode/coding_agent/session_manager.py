@@ -145,20 +145,23 @@ class SessionManager:
         self, model: Model, system_prompt: str, tools: Sequence[Tool]
     ) -> None:
         """Write down how the Run begins. The first Run creates the file."""
-        run_start = RunStartEntry(
-            parent_id=self._last_id,
-            mode=self._mode,
-            provider=model.provider,
-            model=model.id,
-            max_tokens=model.max_tokens,
-            gcode=GcodeInfo(version=version("gcode"), commit=read_gcode_commit()),
-            git=read_git_info(self._cwd),
-        )
+        gcode = GcodeInfo(version=version("gcode"), commit=read_gcode_commit())
+        git = read_git_info(self._cwd)
         # Only now, because git takes a moment. A gcode that is stopped before this
         # leaves no file without a Run.
         if self._path is None:
             self._path = _create_file(self._cwd)
-        self._add(run_start)
+        self._add(
+            RunStartEntry(
+                parent_id=self._last_id,
+                mode=self._mode,
+                provider=model.provider,
+                model=model.id,
+                max_tokens=model.max_tokens,
+                gcode=gcode,
+                git=git,
+            )
+        )
         saved_tools = [
             SavedTool(
                 name=tool.name,
