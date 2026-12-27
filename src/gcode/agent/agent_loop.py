@@ -173,7 +173,7 @@ def _retry_delay_ms(error: ErrorEvent, retries: int) -> int | None:
 
 
 def _describe_last_error(error: ErrorEvent, retries: int) -> str:
-    """Return the words of the server, and what else helps to understand the error."""
+    """Return the error, with a wait that is too long and how often gcode asked."""
     text = error.message.error_message or ""
     if error.retry_after_ms is not None and error.retry_after_ms > MAX_WAIT_MS:
         hours, minutes = divmod(math.ceil(error.retry_after_ms / 60_000), 60)

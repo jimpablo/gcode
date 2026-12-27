@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BufferedIOBase
 from typing import Any, Self
 
 
@@ -216,9 +217,16 @@ class FakeServer:
             return _error_reply(400, "no reply left")
         return self._replies.popleft()
 
-    def _wait_for(self, go_on: threading.Event) -> None:
+    def _wait_for(
+        self, go_on: threading.Event, pings_to: BufferedIOBase | None = None
+    ) -> None:
         self.is_waiting.set()
-        go_on.wait(timeout=60)
+        # At most one minute
+        for _ in range(600):
+            if go_on.wait(0.1):
+                break
+            if pings_to:
+                pings_to.write(_sse("ping"))
         self.is_waiting.clear()
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
@@ -249,9 +257,8 @@ class FakeServer:
                     self.end_headers()
                     for piece in reply.pieces:
                         if isinstance(piece, threading.Event):
-                            while reply.sends_pings and not piece.wait(0.1):
-                                self.wfile.write(_sse("ping"))
-                            server._wait_for(piece)
+                            pings_to = self.wfile if reply.sends_pings else None
+                            server._wait_for(piece, pings_to)
                         else:
                             self.wfile.write(piece)
 
