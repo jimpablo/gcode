@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gcode 从头到尾怎么跑</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #16213a; --ink2: #4d5b77; --ink3: #6f7c95; --bg: #eef1f6; --card: #fff; --line: #c9d1df;
+  --c: #167a4b; --a: #2b59d9; --i: #8438b5; --v: #6a5a45; --pulse: #e2522b;
+  --mono: "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); display: flex; flex-direction: column; overflow-x: hidden; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--a); outline-offset: 2px; }
+.c { --k: var(--c); } .a { --k: var(--a); } .i { --k: var(--i); } .v { --k: var(--v); }
+
+header { display: flex; align-items: center; gap: 22px; padding: 10px 38px; }
+nav { display: flex; gap: 4px; }
+nav button { padding: 5px 13px; border-radius: 999px; font-size: 14px; color: var(--ink2); }
+nav button[aria-current] { background: var(--ink); color: #fff; }
+.legend { margin-left: auto; display: flex; gap: 16px; font-size: 13px; color: var(--ink2); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: var(--k); }
+main { flex: 1; width: 1436px; max-width: 100%; margin: 0 auto; }
+h1 { font-size: 27px; line-height: 1.35; font-weight: 600; }
+.say { font-size: 18px; color: var(--ink2); min-height: 56px; max-width: 72em; }
+.stage { position: relative; width: 1436px; height: 540px; transform-origin: 0 0; margin-top: 4px; }
+footer { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 4px 32px 12px; }
+footer button { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 7px 20px; }
+footer #next { background: var(--ink); border-color: var(--ink); color: #fff; }
+footer button:disabled { opacity: .35; cursor: default; }
+footer span { min-width: 150px; text-align: center; font-size: 14px; color: var(--ink2); }
+
+/* the map */
+.band { position: absolute; top: 0; height: 218px; border-radius: 14px; background: color-mix(in srgb, var(--k) 9%, var(--bg)); }
+.band b { position: absolute; left: 14px; top: 9px; font-size: 15px; color: var(--k); }
+.box { position: absolute; background: var(--card); border: 2px solid var(--k); border-radius: 12px; padding: 9px 12px; opacity: .55; }
+.box b { display: block; font: 600 15px/1.35 var(--mono); }
+.box span { display: block; font-size: 14.5px; line-height: 1.4; color: var(--ink2); margin-top: 5px; }
+.box.on, .box.calm { opacity: 1; } .box.on { box-shadow: 0 0 0 4px #e2522b38, 0 6px 18px #16213a26; } .box.on span { color: #c23f1b; font-weight: 600; }
+svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+svg path { fill: none; stroke: var(--line); stroke-width: 2.5; } svg path.on { stroke: var(--pulse); stroke-width: 3.5; }
+.name { font: 600 13.5px/1.5 var(--mono); color: #fff; background: var(--k); border-radius: 7px; padding: 2px 9px; white-space: nowrap; display: inline-block; }
+.name.soft { background: color-mix(in srgb, var(--k) 13%, #fff); color: var(--k); }
+.flag { position: absolute; transform: translate(-50%, -50%); z-index: 2; box-shadow: 0 0 0 3px var(--bg); }
+.flag.how { background: #fff; color: var(--k); border: 2px solid var(--k); padding: 1px 9px; }
+.ball { position: absolute; left: 0; top: 0; width: 16px; height: 16px; border-radius: 50%; background: var(--pulse); border: 3px solid #fff; box-shadow: 0 1px 5px #0004; offset-rotate: 0deg; opacity: 0; animation: run .7s ease-in-out forwards; z-index: 3; }
+@keyframes run { 0% { offset-distance: 0; opacity: 1; } 92% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+.screen { position: absolute; background: #16213a; color: #e9edf6; border-radius: 12px; padding: 10px 13px; font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow: hidden; }
+.screen em { font-style: normal; color: #93a3c4; }
+.paper { position: absolute; background: #fbfdf9; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.row { display: grid; grid-template-columns: 24px 122px minmax(0, 1fr); gap: 8px; align-items: center; height: 26px; padding: 0 12px 0 6px; font-size: 13.5px; white-space: nowrap; }
+.row > * { overflow: hidden; text-overflow: ellipsis; } .row:nth-child(even) { background: #e3f1e6; }
+.row i { font: 12px var(--mono); color: var(--ink3); text-align: right; } .row b { font: 600 13px var(--mono); color: var(--c); }
+.row.new { background: #fdebe4; box-shadow: inset 4px 0 var(--pulse); } .row.head { display: block; line-height: 26px; padding-left: 12px; color: var(--ink3); font-size: 12.5px; }
+.trip { position: absolute; left: 0; right: 0; top: 490px; height: 48px; display: flex; align-items: center; gap: 12px; font-size: 16px; }
+.trip > u { text-decoration: none; color: var(--ink3); } .trip mark { background: #fff; border: 2px solid var(--pulse); border-radius: 8px; padding: 2px 10px; font-weight: 600; color: var(--ink); }
+
+/* names */
+table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--card); border-radius: 14px; overflow: hidden; }
+th { text-align: left; font-size: 15px; padding: 10px 18px; border-bottom: 2px solid var(--line); color: var(--k, var(--ink2)); }
+td { padding: 0 18px; height: 52px; border-top: 1px solid #e6eaf1; font-size: 15.5px; } tr:first-child td { border-top: 0; }
+td small { color: var(--ink3); font-size: 13.5px; margin-left: 6px; } td .name + .name { margin-left: 6px; } td.none { color: #b3bccc; }
+tr.first td { border-top: 2px solid var(--line); } td.layer { width: 190px; font-weight: 600; color: var(--k); vertical-align: middle; background: color-mix(in srgb, var(--k) 8%, #fff); }
+td.layer small { display: block; margin: 0; font-weight: 400; }
+.tight td, .tight th { white-space: nowrap; padding: 0 12px; } .tight th { height: 44px; } .tight td { height: 42px; } .tight .name { font-size: 12.5px; padding: 2px 7px; }
+.nest { position: absolute; inset: 0; border: 3px solid var(--a); border-radius: 18px; padding: 44px 16px 44px; background: #fff; }
+.edge { position: absolute; left: 16px; } .edge.top { top: 9px; } .edge.end { bottom: 9px; }
+.turns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; height: 100%; }
+.turn { position: relative; border: 2px solid var(--a); border-radius: 14px; padding: 44px 10px; background: #f0f4fe; }
+.turn > .edge { left: 10px; }
+.item { background: #fff; border: 1.5px solid #a9bdf1; border-radius: 9px; padding: 3px 10px 4px; margin-bottom: 5px; } .item.one { display: flex; gap: 10px; align-items: baseline; white-space: nowrap; } .item.tool { border-color: #e4a48f; background: #fff8f5; }
+.item b { font-size: 15px; font-weight: 600; } .item code { display: block; font: 12.5px/1.45 var(--mono); color: var(--a); } .item.tool code { color: #b23c19; }
+.pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; } .pairs section { background: var(--card); border-radius: 14px; padding: 20px 26px 24px; }
+.pairs h2 { font: 600 24px var(--mono); margin-bottom: 14px; } .pairs dl { display: grid; grid-template-columns: 90px 1fr; gap: 12px 16px; font-size: 17px; align-items: baseline; } .pairs dt { font-weight: 600; color: var(--k); } .pairs dd { margin: 0; }
+.where { margin-top: 22px; background: var(--card); border-radius: 14px; padding: 18px 26px 20px; } .where h2 { font-size: 18px; margin-bottom: 10px; }
+.where p { display: grid; grid-template-columns: 380px 1fr; font-size: 16.5px; padding: 5px 0; } .where code { font: 600 14.5px var(--mono); color: var(--k); }
+
+/* the words */
+.zone { position: absolute; top: 0; height: 330px; border-radius: 16px; background: #e2e7f0; } .zone.on { background: #fbe3da; }
+.zone > b { position: absolute; left: 18px; top: 12px; font-size: 17px; } .zone > span { position: absolute; right: 16px; top: 11px; font-size: 14.5px; padding: 3px 12px; border-radius: 999px; background: #fff; color: var(--ink2); }
+.four { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; } .four section { background: var(--card); border-radius: 14px; padding: 18px 26px 20px; } .four h2 { font-size: 23px; } .four h2 code { font: 600 24px var(--mono); } .four h2 small { font-size: 14.5px; font-weight: 400; color: var(--ink3); margin-left: 10px; }
+.four p { font-size: 17px; margin-top: 8px; } .four p.if { color: var(--ink2); border-top: 1px solid #e6eaf1; padding-top: 8px; font-size: 16px; }
+.lead { position: absolute; left: 0; font-size: 17px; color: var(--ink2); } .lead b { font-size: 20px; color: var(--ink); margin-right: 14px; }
+.beats { position: absolute; left: 0; right: 0; top: 268px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; } .beats section { background: var(--card); border-radius: 14px; padding: 16px 22px 18px; }
+.beats h2 { font-size: 19px; } .beats p { font-size: 16.5px; color: var(--ink2); margin: 6px 0 12px; min-height: 52px; } .beats code { font: 13.5px var(--mono); background: var(--bg); border-radius: 8px; padding: 7px 11px; display: inline-block; }
+.sum { position: absolute; left: 0; right: 0; top: 486px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; } .sum p { background: var(--card); border-radius: 10px; padding: 9px 16px; font-size: 16px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<header><nav aria-label="章节"></nav>
+  <div class="legend"><span class="c"><i></i>Coding Agent 层</span><span class="a"><i></i>Agent 层</span><span class="i"><i></i>AI 层</span><span class="v"><i></i>供应商</span><span style="--k:var(--pulse)"><i></i>正在发生</span></div></header>
+<main><h1 aria-live="polite"></h1><p class="say" aria-live="polite"></p><div class="stage"></div></main>
+<footer><button id="prev">← 上一步</button><span id="where"></span><button id="next">下一步 →</button></footer>
+<script id="data" type="application/json">{"piece": "改好了。\n\n", "rows": [["SessionHeader", "在哪个文件夹：/tmp/shop"], ["RunStartEntry", "用哪个模型"], ["ContextEntry", "模型看得到的：系统提示词和工具"], ["MessageEntry", "你：shop.py 里的 add 算错了，改好它"], ["MessageEntry", "模型：我先来看一下这个文件。"], ["MessageEntry", "工具结果"], ["MessageEntry", "工具结果"], ["MessageEntry", "模型：要用 edit"], ["MessageEntry", "工具结果"], ["MessageEntry", "模型：要用 bash"], ["MessageEntry", "工具结果"], ["MessageEntry", "模型：改好了。\n\n=private/tmp/shop/shop.py 中的 add 原本返回 a - b，现在改为 a + b：\n\npython\ndef add(a, b):\n    return a + b\n\n\n验证：add(2, 3) == 5、add(-1, 1) == 0。\n\n另外注意到目录里有个 __pycache__（之前导入留下的旧字节码）；因为 Python 会按源文件的 mtime 自动失效重编，本次测试也已确认它加载的是新代码，所以无需处理。"], ["RunEndEntry", "怎么结束的：stop"]], "upto": 12, "turns": [[{"k": "message", "who": "user", "updates": 0}, {"k": "message", "who": "assistant", "updates": 3}, {"k": "tool", "who": "read", "updates": 0}, {"k": "message", "who": "toolResult", "updates": 0}, {"k": "tool", "who": "bash", "updates": 0}, {"k": "message", "who": "toolResult", "updates": 0}], [{"k": "message", "who": "assistant", "updates": 6}, {"k": "tool", "who": "edit", "updates": 0}, {"k": "message", "who": "toolResult", "updates": 0}], [{"k": "message", "who": "assistant", "updates": 24}, {"k": "tool", "who": "bash", "updates": 0}, {"k": "message", "who": "toolResult", "updates": 0}], [{"k": "message", "who": "assistant", "updates": 33}]], "count": {"vendor": 125, "ai": 74, "agent": 102, "file": 13}, "answer": "改好了。\n\n=private/tmp/shop/shop.py 中的 add 原本返回 a - b，现在改为 a + b：\n\npython\ndef add(a, b):\n    return a + b\n\n\n验证：add(2, 3) == 5、add(-1, 1) == 0。\n\n另外注意到目录里有个 __pycache__（之前导入留下的旧字节码）；因为 Python 会按源文件的 mtime 自动失效重编，本次测试也已确认它加载的是新代码，所以无需处理。", "ask": "shop.py 里的 add 算错了，改好它"}</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent), $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const nm = (k, t, soft) => `<span class="name ${k} ${soft ? "soft" : ""}">${t}</span>`;
+const X = `“${esc(D.piece.replace(/`/g, "").trim())}”`;
+
+// ---------- the map: the same in chapters 1, 2 and 5 ----------
+const BANDS = [["c", 0, 468, "Coding Agent 层"], ["a", 494, 484, "Agent 层"], ["i", 992, 226, "AI 层"], ["v", 1240, 196, "供应商"]];
+const BOX = {
+  print:   [14, 104, 186, 98, "c", "run_print_mode", "管屏幕"],
+  session: [252, 104, 200, 98, "c", "AgentSession", "枢纽：event 都到这里"],
+  agent:   [514, 104, 180, 98, "a", "Agent", "管对话"],
+  loop:    [758, 104, 200, 98, "a", "run_agent_loop", "干活：问模型、跑工具"],
+  stream:  [1010, 104, 190, 98, "i", "stream", "翻译：和模型说话"],
+  model:   [1258, 104, 162, 98, "v", "模型", "DeepSeek，用<br>Anthropic 格式"],
+  manager: [252, 344, 200, 98, "c", "SessionManager", "管存档"],
+  tools:   [1010, 344, 190, 74, "c", "4 个工具", "读、写、改、跑命令"],
+};
+const WIRE = {
+  in1: ["M131 104 V66 H328 V104", 230, 66], in2: ["M376 104 V66 H580 V104", 478, 66], in3: ["M628 104 V66 H834 V104", 731, 66], in4: ["M882 104 V66 H1081 V104", 982, 66], in5: ["M1129 104 V66 H1315 V104", 1222, 66],
+  out5: ["M1315 202 V252 H1129 V202", 1222, 252], out4: ["M1081 202 V252 H882 V202", 982, 252], out3: ["M834 202 V252 H628 V202", 731, 252], out2: ["M545 202 V252 H376 V202", 460, 252],
+  out1: ["M328 202 V252 H131 V202", 230, 252], save: ["M352 202 V344", 352, 300], write: ["M452 393 H500", 476, 393], show: ["M60 202 V344", 60, 322], tool: ["M925 202 V312 H1105 V344", 1015, 312],
+};
+function map(s) {
+  const on = new Map((s.go || []).map(g => [g[0], g])), rows = D.rows, n = s.n || 0;
+  const from = Math.max(0, n - 4);
+  return BANDS.map(([k, x, w, t]) => `<div class="band ${k}" style="left:${x}px;width:${w}px"><b>${t}</b></div>`).join("")
+    + `<svg aria-hidden="true">${Object.entries(WIRE).map(([k, [d]]) => `<path d="${d}" class="${on.has(k) ? "on" : ""}"/>`).join("")}</svg>`
+    + Object.entries(BOX).map(([k, [x, y, w, h, c, name, job]]) => `<div class="box ${c} ${s.on ? (k in s.on ? "on" : "") : "calm"}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><b>${name}</b><span>${s.on && s.on[k] || job}</span></div>`).join("")
+    + `<div class="screen" style="left:0;top:344px;width:200px;height:130px"><em>$</em> gcode "${esc(D.ask)}"\n${s.answer ? esc(D.answer.split("\n")[0].slice(0, 26)) + " …" : "▍"}</div>`
+    + `<div class="paper" style="left:500px;top:344px;width:458px;height:131px"><div class="row head">~/.gcode/sessions/… 里的 Session 文件</div>${rows.slice(from, n).map(([t, b], k) => `<div class="row ${s.fresh && from + k === n - 1 ? "new" : ""}"><i>${from + k + 1}</i><b>${t}</b><span>${esc(b)}</span></div>`).join("")}</div>`
+    + (s.go || []).map(([w, t, k, how]) => t ? `<span class="name flag ${k} ${how ? "how" : ""}" style="left:${WIRE[w][1]}px;top:${WIRE[w][2]}px">${t}</span>` : "").join("")
+    + (s.go || []).map(([w], k) => `<div class="ball" style="offset-path:path('${WIRE[w][0]}');animation-delay:${k * .55}s"></div>`).join("")
+    + (s.trip ? `<div class="trip">${s.trip}</div>` : "") + (s.sum ? `<div class="sum">${s.sum.map(t => `<p>${t}</p>`).join("")}</div>` : "");
+}
+const trip = (...t) => `<mark>${X}</mark><u>一路改名：</u>` + t.join("<u>→</u>");
+const T1 = nm("v", "content_block_delta"), T2 = nm("i", "text_delta"), T3 = nm("a", "message_update");
+
+// ---------- the names ----------
+const none = `<td class="none">没有</td>`, td = (...x) => `<td>${x.join("")}</td>`, sm = t => `<small>${t}</small>`;
+const WORDS = `<table><tr><th>谁的</th><th>说的是什么</th><th>开始</th><th>中间，又来一点</th><th>结束</th></tr>
+<tr class="first"><td class="layer v" rowspan="2">供应商：6 个<small>Anthropic 格式</small></td>${td("一条回复")}${td(nm("v", "message_start"))}${td(nm("v", "message_delta"), sm("为什么停"))}${td(nm("v", "message_stop"))}</tr>
+<tr>${td("回复里的一段", sm("思考、文字或工具请求"))}${td(nm("v", "content_block_start"))}${td(nm("v", "content_block_delta"))}${td(nm("v", "content_block_stop"))}</tr>
+<tr class="first"><td class="layer i">AI 层：5 个<small>gcode 自己的</small></td>${td("一条回复")}${td(nm("i", "start"))}${td(nm("i", "text_delta"), nm("i", "thinking_delta"))}${td(nm("i", "done"), nm("i", "error"))}</tr>
+<tr class="first"><td class="layer a" rowspan="4">Agent 层：10 个<small>gcode 自己的</small></td>${td("整个 Run", sm("从你按回车到答完"))}${td(nm("a", "agent_start"))}${none}${td(nm("a", "agent_end"))}</tr>
+<tr>${td("一轮", sm("问一次模型，跑它要的工具"))}${td(nm("a", "turn_start"))}${none}${td(nm("a", "turn_end"))}</tr>
+<tr>${td("一条消息", sm("你、模型或工具的"))}${td(nm("a", "message_start"))}${td(nm("a", "message_update"))}${td(nm("a", "message_end"))}</tr>
+<tr>${td("跑一个工具")}${td(nm("a", "tool_execution_start"))}${td(nm("a", "tool_execution_update"))}${td(nm("a", "tool_execution_end"))}</tr></table>`;
+const WHO = { user: "你的话", assistant: "模型的回复", toolResult: "工具的结果" };
+const NEST = `<div class="nest"><span class="edge top">${nm("a", "agent_start")}　整个 Run</span><div class="turns">${D.turns.map((t, k) => `<div class="turn"><span class="edge top">${nm("a", "turn_start")}　第 ${k + 1} 轮</span>${t.map(x => x.k === "tool" ? `<div class="item tool"><b>跑 ${x.who}</b><code>tool_execution_start<br>tool_execution_end</code></div>` : `<div class="item ${x.updates ? "" : "one"}"><b>${WHO[x.who]}</b><code>message_start${x.updates ? `<br>message_update × ${x.updates}<br>` : " … "}message_end</code></div>`).join("")}<span class="edge end">${nm("a", "turn_end")}</span></div>`).join("")}</div><span class="edge end">${nm("a", "agent_end")}</span></div>`;
+const PAIRS = `<div class="pairs"><section><h2>message_start</h2><dl><dt class="v">供应商</dt><dd>模型开始回复了。只说模型的回复。</dd><dt class="a">Agent 层</dt><dd>任何一条消息开始了。你的话、模型的回复、工具的结果，都会有。</dd></dl></section>
+<section><h2>text_delta</h2><dl><dt class="v">供应商</dt><dd>content_block_delta 里面的小标签，说明这一块是文字。</dd><dt class="i">AI 层</dt><dd>一个 event 的名字：又来了一小块文字。thinking_delta 也一样，两边都有。</dd></dl></section></div>
+<div class="where"><h2>看代码时分不清？先看它在哪个文件里</h2><p class="v"><code>ai/api/anthropic_messages.py 的 case</code><span>供应商的名字。全 gcode 只有这个文件认识它们。</span></p><p class="i"><code>ai/types.py</code><span>AI 层的 5 个，合起来叫 Assistant Message Event。</span></p><p class="a"><code>agent/types.py</code><span>Agent 层的 10 个，合起来叫 Agent Event。</span></p><p class="c"><code>coding_agent/session_manager.py</code><span>名字以 Entry 结尾的不是 event，是文件里的一行。</span></p></div>`;
+const e = (...x) => td(...x);
+const SAME = `<table class="tight"><tr><th>发生了什么</th><th class="v">供应商</th><th class="i">AI 层</th><th class="a">Agent 层</th><th class="c">写进文件</th></tr>${[
+  ["你按了回车", 0, 0, 0, ["SessionHeader", "RunStartEntry", "ContextEntry"]],
+  ["Run 开始", 0, 0, "agent_start", 0],
+  ["你的话", 0, 0, ["message_start", "message_end"], "MessageEntry"],
+  ["模型开始回复", "message_start", "start", "message_start", 0],
+  ["来了一小块字或思考", "content_block_delta", ["text_delta", "thinking_delta"], "message_update", 0],
+  ["一条回复说完了", "message_stop", "done", "message_end", "MessageEntry"],
+  ["回复到一半出错了", "（报错）", "error", "message_end", "MessageEntry"],
+  ["跑一个工具", 0, 0, ["tool_execution_start", "tool_execution_end"], 0],
+  ["工具的结果", 0, 0, ["message_start", "message_end"], "MessageEntry"],
+  ["一轮的开始和结束", 0, 0, ["turn_start", "turn_end"], 0],
+  ["全部干完了", 0, 0, "agent_end", "RunEndEntry"]].map(([t, ...r]) => `<tr>${td(t)}${r.map((x, k) => x ? e([].concat(x).map(y => y[0] === "（" ? y : nm("viac"[k], y, 1)).join(" ")) : `<td class="none">–</td>`).join("")}</tr>`).join("")}</table>`;
+
+// ---------- the words ----------
+const BEATS = [
+  { t: "① 循环来要一个", p: "async for 的意思就是：给我下一个。没有就等着。", line: "async for event in stream(model, context):" },
+  { t: "② AI 层交出一个，停住", p: "模型刚发来的一块，翻译好，用 yield 交出去，然后停在这一行。", line: "yield event" },
+  { t: "③ 循环马上处理，再回到 ①", p: "是一小块字，就 emit 喊出去；是 done，就拿走里面完整的回复。", line: "reply = event.message" },
+];
+function hands(s) {
+  const box = (x, y, w, k, name, job, on = 1) => `<div class="box ${k} ${on ? "on" : "calm"}" style="left:${x}px;top:${y}px;width:${w}px;height:84px"><b>${name}</b><span>${job}</span></div>`;
+  const zone = (x, y, w, name) => `<div class="zone" style="left:${x}px;top:${y}px;width:${w}px;height:176px"><b>${name}</b></div>`;
+  const flag = (x, y, k, t, how) => `<span class="name flag ${k} ${how ? "how" : ""}" style="left:${x}px;top:${y}px">${t}</span>`;
+  const ball = (d, k) => `<div class="ball" style="offset-path:path('${d}');animation-delay:${k * .55}s"></div>`;
+  const NET = "M1236 134 H1090", GIVE = "M850 114 H610", ASK = "M610 154 H850";
+  const top = `<p class="lead" style="top:0"><b>AI 层 → 循环：手递手</b></p>${zone(330, 40, 800, "循环的 task：两个都在这一份活里")}
+    <svg aria-hidden="true"><path d="${NET}" class="on"/><path d="${GIVE}" class="on"/><path d="${ASK}"/></svg>${box(370, 92, 240, "a", "run_agent_loop", "async for：来要下一个")}${box(850, 92, 240, "i", "stream", "yield：交出一个，停住")}${box(1236, 92, 200, "v", "模型", "一小块一小块地发", 0)}
+    ${flag(730, 114, "i", "yield")}${flag(730, 154, "a", "要下一个", 1)}${ball(NET, 0)}${ball(GIVE, 1)}`;
+  return top + `<div class="beats">${BEATS.map(b => `<section><h2>${b.t}</h2><p>${b.p}</p><code>${esc(b.line)}</code></section>`).join("")}</div>`;
+}
+const PY = "Python 自带的", OURS = "我们自己起的名字";
+const FOUR = `<div class="four"><section><h2><code>yield</code><small>${PY}</small></h2><p>交出去一个，就<b>停在这一行</b>，等对方来要下一个。对方用 async for 来要。</p><p class="if">用在：AI 层 → 循环。循环本来就要等模型，所以来要就行。</p></section>
+<section><h2><code>emit</code><small>${OURS}</small></h2><p>一个普通函数。循环叫它一次，就是喊一声。<b>听的人处理完</b>，循环才接着干。</p><p class="if">用在：循环 → 外面。所以听的人动作要快。存一条消息大约 0.05 毫秒。</p></section>
+<section><h2><code>task</code><small>${PY}</small></h2><p>单独进行的一份活。循环自己一份，按 Ctrl+C 时只停它。</p><p class="if">这样停下以后，存档、打印、退出还能照常做完。</p></section>
+<section><h2><code>queue</code> 队列<small>以前有，现在去掉了</small></h2><p>以前 Print Mode 用 yield 自己来取 event，来不及取的就得先排队。</p><p class="if">现在它等 Run 跑完，直接取最后一条消息，没有东西要排。pi 也是这样。</p></section></div>`;
+
+// ---------- the story ----------
+const c0 = D.count, IN = [["in1", "prompt()", "c"], ["in2", "prompt()", "c"], ["in3", "开始 Run", "a"], ["in4", "stream()", "a"], ["in5", "发请求", "i"]];
+const STORY = [
+  { name: "1 两条路", steps: [
+    { t: "gcode 从左到右分四站", say: "左边离你近，右边离模型近。每一站只管自己的事。这张图后面一直不变，颜色也不变：看颜色就知道是哪一层。", map: 1 },
+    { t: "往里走：一层叫一层", say: "你的话从左往右传，每一步都是普通的函数调用。AgentSession 多做一件事：先让 SessionManager 写下最前面 3 行，再叫 Agent 开始。", map: 1, n: 3, on: { manager: "写最前面 3 行", print: "把你的话传进去", session: "先存档，再叫 Agent", agent: "带上以前的对话", loop: "问模型", stream: "翻译成供应商的格式", model: "收到了" }, go: [IN[0], ["save", "start_run", "c"], ["write", "", "c"], ...IN.slice(1)] },
+    { t: "往外走：event 一路接力传回来", say: "event 就是一声通知：“刚发生了一件事”。它只朝一个方向走：从右往左，朝你这边来。每过一层，就换成那一层自己的名字。", map: 1, on: { model: "", stream: "换个名字", loop: "再换个名字", agent: "只告诉 AgentSession", session: "枢纽：分给要的人", manager: "该存的才给它" }, go: [["out5", "供应商的 event", "v"], ["out4", "AI 层的 event", "i"], ["out3", "Agent Event", "a"], ["out2", "Agent Event", "a"], ["save", "该存的", "c"]], n: 3 },
+  ] },
+  { name: "2 跟着一小块字走", steps: [
+    { t: `模型说出了一小块字：${D.piece.replace(/`/g, "").trim()}`, say: "模型不是一次说完，是一小块一小块发来的。delta 就是“新来的一小块”。供应商管这件事叫 content_block_delta，里面再标明：这块是文字。", map: 1, on: { model: "发来一小块" }, go: [["out5", "content_block_delta", "v"]], trip: trip(T1) },
+    { t: "AI 层：翻译成 gcode 自己的名字", say: "以后就算接别家的格式，也翻译成同样这 5 种名字，右边怎么变，左边都不用改。这块字现在叫 text_delta。", map: 1, on: { stream: "翻译，再 yield 出去" }, go: [["out4", "text_delta", "i"]], trip: trip(T1, T2) },
+    { t: "循环：再换一次，叫 message_update", say: "AI 层只管一条回复。循环管的是整个 Run，所以它说的是“这条消息又多了一点”。它用 emit 喊出去。", map: 1, on: { loop: "用 emit 喊一声", agent: "听到了，往外传" }, go: [["out3", "message_update", "a"]], trip: trip(T1, T2, T3) },
+    { t: "AgentSession 是枢纽：这次不用存", say: "名字不再变了，还是 message_update。AgentSession 看了一眼：一小块字还不是完整的消息，不存。以后 TUI 也来这里听，靠它让字一点点冒出来。", map: 1, on: { agent: "告诉 AgentSession", session: "不完整，不存" }, go: [["out2", "message_update", "a"]], n: D.upto - 1, trip: trip(T1, T2, T3, "存档：不记") },
+    { t: "整条回复说完了：这次写文件", say: "同一条路再走一遍，只是这次说的是“完整了”。AgentSession 决定要存，叫 SessionManager 写下 1 行 MessageEntry。", map: 1, on: { model: "说完了", stream: "翻译", loop: "喊一声", agent: "记住这条消息", session: "完整了，要存", manager: "写 1 行" }, go: [["out5", "message_stop", "v"], ["out4", "done", "i"], ["out3", "message_end", "a"], ["out2", "message_end", "a"], ["save", "append_message", "c"], ["write", "", "c"]], n: D.upto, fresh: 1 },
+    { t: "整个 Run 跑完：打印最后一条", say: "Print Mode 也是界面，但它只打印最后的答案，不用一路听着。所以它排在存档后面：等 Run 跑完、都存好了，再去拿最后一条消息。", map: 1, on: { agent: "所有消息都在它这里", session: "转交", print: "取最后一条，打印" }, go: [["out2", "messages", "a", 1], ["out1", "messages[-1]", "c", 1], ["show", "print", "c", 1]], n: D.rows.length, answer: 1 },
+  ] },
+  { name: "3 名字怎么记", steps: [
+    { t: "21 个名字，其实只是几个词拼出来的", say: "前半截说的是“什么东西”，后半截说的是“开始、又来一点、结束”。AI 层只管一条回复，所以前半截省掉了。", html: WORDS },
+    { t: "Agent 层的 10 个名字：大的套小的", say: `这是一次真实的 Run。一个 Run 里有 ${D.turns.length} 轮，一轮里有几条消息和工具。每个框开始时喊一声，结束时再喊一声。`, html: NEST },
+    { t: "为什么特别容易混：有的名字两层都在用", say: "名字一样，但说的不是同一件事。", html: PAIRS },
+    { t: "同一件事，每一层怎么叫", say: "横着看：一件事在各层的名字。工具是 gcode 自己跑的，供应商和 AI 层都不知道，所以那几格是空的。", html: SAME },
+  ] },
+  { name: "4 yield、emit、task", steps: [
+    { t: "yield：AI 层交给循环", say: "循环来要一个，AI 层就给一个，然后停住。循环处理完，再来要下一个。这是“你来要，我才给”。", hands: 1 },
+    { t: "emit：循环往外喊", say: "emit 就是调用一个函数，它再一站一站往外叫。这是“我主动告诉你”。线上写的是每一站叫的函数。", map: 1, on: { loop: "喊一声，等它返回", agent: "叫 AgentSession", session: "完整了，要存", manager: "写 1 行" }, go: [["out3", "emit", "a", 1], ["out2", "listener", "a", 1], ["save", "append_message", "c", 1]], n: D.upto, sum: ["1. 循环喊一声", "2. AgentSession 分完、存完", "3. 才回到循环，接着干活"] },
+    { t: "task：为了能随时停下", say: "task 是单独进行的一份活。循环自己占一份，所以你按 Ctrl+C 时只停循环，别的还在：最后一行照样写进文件，再正常退出。", map: 1, on: { print: "收到 Ctrl+C", session: "往里传", agent: "取消循环那份活", loop: "停下，收好尾" }, go: [["in1", "abort()", "c"], ["in2", "abort()", "c"], ["in3", "cancel()", "a"]] },
+    { t: "四个词放在一起", say: "一句话记住：AI 层用 yield 交给循环，循环用 emit 告诉外面。", html: FOUR },
+  ] },
+  { name: "5 合在一起", steps: [
+    { t: "整个 gcode，就是这一张图", say: "上面是往里走：函数一层叫一层。下面是往外走：event 一层层传回 AgentSession，由它决定存什么；等 Run 跑完，Print Mode 取最后一条消息，打印出来。", map: 1, on: { print: "", session: "", agent: "", loop: "", stream: "", model: "", manager: "", tools: "" }, go: [...IN, ["tool", "跑工具", "a"], ["out5", "从网络来", "v", 1], ["out4", "yield", "i", 1], ["out3", "emit", "a", 1], ["out2", "Agent Event", "a", 1], ["save", "该存的", "c", 1], ["write", "", "c"], ["out1", "messages[-1]", "c", 1], ["show", "print", "c", 1]], n: D.rows.length, answer: 1,
+      sum: [`这次运行，供应商发来 <b>${c0.vendor}</b> 个 event`, `AI 层传出 <b>${c0.ai}</b> 个，Agent 层传出 <b>${c0.agent}</b> 个`, `最后文件里只有 <b>${c0.file}</b> 行，屏幕上只有 <b>1</b> 个回答`] },
+  ] },
+];
+
+let c = 0, i = 0;
+function draw() {
+  const ch = STORY[c], s = ch.steps[i];
+  $("h1").textContent = s.t; $(".say").textContent = s.say;
+  $(".stage").innerHTML = s.html || (s.map ? map(s) : hands(s));
+  $("nav").innerHTML = STORY.map((x, k) => `<button data-c="${k}" ${k === c ? 'aria-current="step"' : ""}>${x.name}</button>`).join("");
+  document.querySelectorAll("[data-c]").forEach(b => b.onclick = () => { c = +b.dataset.c; i = 0; draw(); });
+  $("#where").textContent = ch.steps.length > 1 ? `第 ${i + 1} 步，共 ${ch.steps.length} 步` : "";
+  $("#prev").disabled = !c && !i; $("#next").disabled = c === STORY.length - 1 && i === ch.steps.length - 1;
+  fit();
+}
+function fit() { $(".stage").style.transform = `scale(${Math.min(innerWidth - 40, 1436) / 1436})`; }
+function move(d) {
+  if (STORY[c].steps[i + d]) i += d;
+  else if (STORY[c + d]) { c += d; i = d > 0 ? 0 : STORY[c].steps.length - 1; } else return;
+  draw();
+}
+$("#prev").onclick = () => move(-1); $("#next").onclick = () => move(1);
+addEventListener("keydown", e => { if (e.key === "ArrowRight") move(1); if (e.key === "ArrowLeft") move(-1); });
+addEventListener("resize", fit);
+if (location.search === "?still") document.head.insertAdjacentHTML("beforeend", "<style>* { animation: none !important; }</style>");
+const place = location.hash.match(/^#(\d)\.(\d+)$/); if (place) { c = place[1] - 1; i = place[2] - 1; }
+draw();
+</script>
+</body>
+</html>
