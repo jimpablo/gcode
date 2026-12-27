@@ -129,9 +129,6 @@ class StuckSession:
     def abort(self):
         print("asked to stop", flush=True)
 
-    def subscribe(self, _):
-        pass
-
     async def prompt(self, _):
         print("started", flush=True)
         await asyncio.sleep(60)

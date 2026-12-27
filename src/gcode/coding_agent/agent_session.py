@@ -3,9 +3,8 @@
 from pathlib import Path
 
 from gcode.agent.agent import Agent
-from gcode.agent.types import AgentEvent, AgentEventSink
 from gcode.ai.stream import stream
-from gcode.ai.types import Model
+from gcode.ai.types import Message, Model
 from gcode.coding_agent.context_files import load_context_files
 from gcode.coding_agent.session_manager import SessionManager
 from gcode.coding_agent.system_prompt import build_system_prompt
@@ -30,12 +29,12 @@ class AgentSession:
         context_files = load_context_files(cwd)
         self._system_prompt = build_system_prompt(self._tools, cwd, context_files)
         self._agent = Agent(stream, self._system_prompt, self._tools)
-        self._agent.subscribe(self._handle_event)
-        self._listeners: list[AgentEventSink] = []
+        self._agent.subscribe(session_manager.save_event)
 
-    def subscribe(self, listener: AgentEventSink) -> None:
-        """Call `listener` with every Agent Event. It has to be quick."""
-        self._listeners.append(listener)
+    @property
+    def messages(self) -> list[Message]:
+        """The conversation so far."""
+        return self._agent.messages
 
     async def prompt(self, text: str) -> None:
         """Carry out one Run, and save it in the Session while it happens."""
@@ -49,9 +48,3 @@ class AgentSession:
     def abort(self) -> None:
         """Stop the current Run, if there is one."""
         self._agent.abort()
-
-    def _handle_event(self, event: AgentEvent) -> None:
-        # Save first, so that nobody sees more than the Session holds
-        self._session_manager.save_event(event)
-        for listener in self._listeners:
-            listener(event)
