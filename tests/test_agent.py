@@ -654,3 +654,40 @@ def test_abort_without_a_run_does_nothing(faux: Faux):
     agent.abort()
 
     assert last_reply(agent).stop_reason == "stop"
+
+
+def test_on_event_does_not_wait_for_the_reader(faux: Faux):
+    faux.call_tools(("echo", {"text": "Hi"}))
+    faux.say("Done")
+    reported: list[AgentEvent] = []
+    agent = Agent(faux.stream, "", [echo_tool(say_it_back)], on_event=reported.append)
+
+    async def read_slowly() -> list[AgentEvent]:
+        events = []
+        async with asyncio.timeout(5):
+            async for event in agent.prompt("Go", faux.model):
+                # It has always seen the event before the reader does
+                assert event in reported
+                events.append(event)
+                # Look at the next one only when the Run is over
+                while reported[-1].type != "agent_end":
+                    await asyncio.sleep(0)
+        return events
+
+    assert asyncio.run(read_slowly()) == reported
+    assert_complete(reported)
+
+
+def test_on_event_gets_everything_when_the_reader_leaves(faux: Faux):
+    faux.get_stuck("Hel")
+    reported: list[AgentEvent] = []
+    agent = Agent(faux.stream, "", [], on_event=reported.append)
+
+    async def leave_at_once() -> None:
+        async for _ in agent.prompt("Go", faux.model):
+            break
+
+    asyncio.run(leave_at_once())
+
+    assert_complete(reported)
+    assert last_reply(agent).stop_reason == "aborted"

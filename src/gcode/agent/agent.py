@@ -4,7 +4,13 @@ import asyncio
 from collections.abc import AsyncIterator, Sequence
 
 from gcode.agent.agent_loop import run_agent_loop
-from gcode.agent.types import AgentEvent, AgentTool, BeforeToolCall, StreamFn
+from gcode.agent.types import (
+    AgentEvent,
+    AgentEventSink,
+    AgentTool,
+    BeforeToolCall,
+    StreamFn,
+)
 from gcode.ai.types import Message, Model, UserMessage
 
 
@@ -16,12 +22,18 @@ class Agent:
         system_prompt: str,
         tools: Sequence[AgentTool],
         before_tool_call: BeforeToolCall | None = None,
+        on_event: AgentEventSink | None = None,
     ) -> None:
+        """`on_event` gets every Agent Event at the moment it happens.
+
+        It gets them all, even when the reader of the Run is slow or leaves early.
+        """
         self.messages: list[Message] = []
         self._stream = stream
         self._system_prompt = system_prompt
         self._tools = tools
         self._before_tool_call = before_tool_call
+        self._on_event = on_event
         self._run: asyncio.Task[None] | None = None
 
     async def prompt(self, text: str, model: Model) -> AsyncIterator[AgentEvent]:
@@ -33,6 +45,8 @@ class Agent:
         def emit(event: AgentEvent) -> None:
             if event.type == "agent_end":
                 self.messages.extend(event.messages)
+            if self._on_event:
+                self._on_event(event)
             events.put_nowait(event)
 
         run = asyncio.create_task(

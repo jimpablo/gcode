@@ -45,6 +45,10 @@ _Avoid_: step
 Stopping a **Run** halfway. The current reply or tool is stopped and cleaned up first, and then the **Run** ends in the usual order.
 _Avoid_: cancel (only for stopping one asyncio task)
 
+**Session**:
+A saved conversation, made of one or more **Runs**. It can go on after gcode has quit.
+_Avoid_: chat log, transcript, history
+
 **Assistant Message Event**:
 A notice from the **AI layer** about how far one reply has come, such as a new piece of text. The **Agent layer** receives it and sends its own **Agent Event**.
 _Avoid_: event (on its own)
