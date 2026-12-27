@@ -80,7 +80,7 @@ class AssistantMessage(BaseModel):
     # What the Provider says: which model really answered, and its id for this reply
     response_model: str | None = None
     response_id: str | None = None
-    # How often gcode had asked the same before: 0 for the first try. The Agent layer
+    # How often the same request had been sent before: 0 for the first try. Whoever asks
     # counts it. None when the model was not asked.
     retries: int | None = None
     # When gcode began to ask, and how long it took from there

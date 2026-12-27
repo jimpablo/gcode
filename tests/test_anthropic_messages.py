@@ -392,8 +392,10 @@ def test_does_not_ask_again_after_this_status(server: FakeServer, status: int):
         # The first one is more exact
         ({"retry-after-ms": "1500", "retry-after": "2"}, 1.5),
         ({"retry-after-ms": "soon", "retry-after": "7"}, 7),
-        # gcode does not read a date
+        # gcode only reads whole numbers
         ({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, 2),
+        ({"retry-after": "inf"}, 2),
+        ({"retry-after": "-5"}, 2),
         ({}, 2),
     ],
 )
@@ -409,7 +411,13 @@ def test_waits_as_long_as_the_server_says(
 
 
 @pytest.mark.parametrize(
-    "what_goes_wrong", [{"breaks": True}, {"cut_off": True}, {"error": "Overloaded"}]
+    "what_goes_wrong",
+    [
+        {"breaks": True},
+        {"cut_off": True},
+        {"cut_in_a_character": True},
+        {"error": "Overloaded"},
+    ],
 )
 def test_asks_again_when_the_reply_fails_halfway(
     server: FakeServer, waits: list[float], what_goes_wrong: dict

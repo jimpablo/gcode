@@ -53,9 +53,9 @@ async def run_agent_loop(
 ) -> None:
     """Answer the prompt. `history` holds the messages from earlier Runs.
 
-    Every Turn gets one good reply from the model and runs the tools it wants. The Run
-    is over when the model wants no more tools, or when it still fails after the last
-    Retry. `before_tool_call` can block a tool, and `emit` gets every Agent Event.
+    Every Turn gets a reply from the model and runs the tools it wants. The Run is over
+    when the model wants no more tools, or when asking it fails for good.
+    `before_tool_call` can block a tool, and `emit` gets every Agent Event.
 
     To abort the Run, cancel the task of this loop. The loop then stops what it is
     doing and still ends the Run in order. The last reply is marked as aborted, and the

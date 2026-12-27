@@ -1,6 +1,5 @@
 """Talks to a model in the Anthropic Messages format."""
 
-import contextlib
 import json
 from collections.abc import AsyncIterator
 
@@ -98,7 +97,7 @@ async def _read_reply(
     # The arguments of a Tool Call arrive as pieces of one JSON text
     arguments: dict[int, str] = {}
 
-    # The library would also send a failed request again, but only the Agent layer does that
+    # Ask only once: to ask again is up to the caller
     async with AsyncAnthropic(
         api_key=model.api_key, base_url=model.base_url, max_retries=0
     ) as client:
@@ -174,17 +173,19 @@ def _can_retry(error: Exception) -> bool:
             or error.status_code in (408, 409, 429)
             or error.status_code >= 500
         )
-    # ConnectionError is the one from above: the reply just ended
-    return isinstance(error, APIConnectionError | ConnectionError)
+    # The last two mean that the reply just ended: between two events, or in the middle
+    # of a character
+    return isinstance(error, APIConnectionError | ConnectionError | UnicodeDecodeError)
 
 
 def _read_retry_after(error: Exception) -> int | None:
     """Return how many milliseconds the server wants us to wait, if it says so."""
     if isinstance(error, APIStatusError):
         for name, factor in (("retry-after-ms", 1), ("retry-after", 1000)):
-            # It can be missing, or a date
-            with contextlib.suppress(KeyError, ValueError):
-                return round(float(error.response.headers[name]) * factor)
+            value = error.response.headers.get(name, "")
+            # It can also be a date, and gcode does not read that
+            if value.isdecimal():
+                return int(value) * factor
     return None
 
 

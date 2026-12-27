@@ -93,6 +93,7 @@ class FakeServer:
         omits_final_usage: bool = False,
         overlapping_tool_calls: bool = False,
         cut_off: bool = False,
+        cut_in_a_character: bool = False,
         breaks: bool = False,
         error: str = "",
         waits_before_start: threading.Event | None = None,
@@ -116,6 +117,7 @@ class FakeServer:
 
         These are for an answer that goes wrong before it is finished:
         - `cut_off`: it just ends, as if that was all.
+        - `cut_in_a_character`: the same, but only half of a Chinese character arrives.
         - `breaks`: the connection is lost.
         - `error`: the server reports this error.
 
@@ -163,8 +165,10 @@ class FakeServer:
         ]
         if waits_before_end:
             pieces.append(waits_before_end)
-        if cut_off or breaks or error:
+        if cut_off or cut_in_a_character or breaks or error:
             pieces.pop()
+            if cut_in_a_character:
+                pieces.append("data: 好".encode()[:-1])
             if error:
                 details = {"type": "overloaded_error", "message": error}
                 pieces.append(_sse("error", error=details))
