@@ -141,19 +141,20 @@ class SessionManager:
         self, model: Model, system_prompt: str, tools: Sequence[Tool]
     ) -> None:
         """Write down how the Run begins. The first Run creates the file."""
+        run_start = RunStartEntry(
+            parent_id=self._last_id,
+            mode=self._mode,
+            provider=model.provider,
+            model=model.id,
+            max_tokens=model.max_tokens,
+            gcode=GcodeInfo(version=version("gcode"), commit=read_gcode_commit()),
+            git=read_git_info(self._cwd),
+        )
+        # Only now, because git takes a moment. A gcode that is stopped before this
+        # leaves no file without a Run.
         if self._path is None:
             self._path = _create_file(self._cwd)
-        self._add(
-            RunStartEntry(
-                parent_id=self._last_id,
-                mode=self._mode,
-                provider=model.provider,
-                model=model.id,
-                max_tokens=model.max_tokens,
-                gcode=GcodeInfo(version=version("gcode"), commit=read_gcode_commit()),
-                git=read_git_info(self._cwd),
-            )
-        )
+        self._add(run_start)
         saved_tools = [
             SavedTool(
                 name=tool.name,
@@ -197,32 +198,32 @@ class SessionManager:
                 self.messages.append(entry.message)
 
 
-def _find_last_session(cwd: Path) -> tuple[Path, list[str]]:
+def _find_last_session(cwd: Path) -> tuple[Path, list[bytes]]:
     """Return the file that was written to last, and its lines."""
     paths = list(_session_folder(cwd).glob("*.jsonl"))
     paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in paths:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        # Not splitlines(): that also splits at characters that can be inside a message
-        lines = text.removesuffix("\n").split("\n")
-        # When the disk is full right at the start, there is a file without a Run
-        if len(lines) < 2:
+        lines = path.read_bytes().splitlines()
+        # The first message is in line 4. When the disk is full right at the start, there
+        # is a file without one.
+        if len(lines) < 4:
             continue
+        header = json.loads(lines[0])
         # Another folder can have the same name here, see _session_folder
-        if json.loads(lines[0])["cwd"] == str(cwd):
-            return path, lines
+        if header["cwd"] != str(cwd):
+            continue
+        if header["version"] > FORMAT_VERSION:
+            raise SessionError(f"A newer gcode saved the Session in {path}")
+        return path, lines
     raise SessionError(f"There is no conversation to go on with in {cwd}")
 
 
-def _read_entries(path: Path, lines: list[str]) -> list[SessionEntry]:
-    """Read the lines of a Session, and return the ones that lead to the last one.
+def _read_entries(path: Path, lines: list[bytes]) -> list[SessionEntry]:
+    """Read the lines after the header, and return the ones that lead to the last one.
 
     The way goes from the last line back to the first, by `parent_id`. So a later gcode
     can return to an earlier line and go on from there, and this one still gets it right.
     """
-    if json.loads(lines[0])["version"] > FORMAT_VERSION:
-        raise SessionError(f"A newer gcode saved the Session in {path}")
-
     entries: dict[str, SessionEntry] = {}
     for number, line in enumerate(lines[1:], start=2):
         try:

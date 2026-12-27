@@ -21,8 +21,8 @@ def main() -> int:
     parser.add_argument(
         "--model",
         metavar="PROVIDER/MODEL",
-        help="a model from models.json (default: the first one listed, or the last "
-        "one used with --continue)",
+        help="a model from models.json (default: the first one listed; "
+        "with --continue, the last one used)",
     )
     parser.add_argument(
         "-c",

@@ -118,15 +118,24 @@ def test_session_of_another_folder_is_never_used(gcode: Gcode, server: FakeServe
     assert asked(server) == ["This is work/shop", "Go on"]
 
 
-def test_session_without_a_run_is_not_used(gcode: Gcode, server: FakeServer):
+def test_session_without_a_message_is_not_used(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
     server.say("Hello")
     gcode.run("Say hi")
     path = session_path(gcode)
-    first_line = path.read_text(encoding="utf-8").split("\n")[0]
-    # The disk was full right at the start
-    path.with_name("empty.jsonl").touch()
-    path.with_name("no-run.jsonl").write_text(first_line + "\n", encoding="utf-8")
+    header, run_start, context = path.read_bytes().splitlines(keepends=True)[:3]
+    # What can be left when the disk is full right at the start
+    leftovers = [
+        b"",
+        header[:50],
+        header,
+        header + run_start[:50],
+        header + run_start,
+        header + run_start + context[:50],
+        header + run_start + context,
+    ]
+    for number, data in enumerate(leftovers):
+        path.with_name(f"leftover-{number}.jsonl").write_bytes(data)
 
     server.say("Hello")
     gcode.run("--continue", "Go on")
@@ -304,11 +313,9 @@ def test_goes_on_with_a_file_of_version_1(gcode: Gcode, server: FakeServer):
     # This only makes the place for the file
     server.say("Hello")
     gcode.run("Say hi")
-    text = VERSION_1.read_text(encoding="utf-8")
-    lines = [json.loads(line) for line in text.split("\n")[:-1]]
-    write_session(
-        session_path(gcode), [lines[0] | {"cwd": str(gcode.project)}, *lines[1:]]
-    )
+    header, rest = VERSION_1.read_text(encoding="utf-8").split("\n", 1)
+    header = header.replace("/home/ada/shop", str(gcode.project))
+    session_path(gcode).write_text(f"{header}\n{rest}", encoding="utf-8")
 
     server.say("Done")
     result = gcode.run("--continue", "Try again")
