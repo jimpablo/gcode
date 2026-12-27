@@ -33,6 +33,10 @@ One specific model from a **Provider**, together with the **Api** it uses.
 
 ### Running
 
+**Agent**:
+The part of the **Agent layer** that remembers the conversation, and starts and stops **Runs**.
+_Avoid_: harness (that is all of gcode: everything around the **Model**)
+
 **Run**:
 Everything from one user message until the agent stops. It is made of one or more **Turns**.
 _Avoid_: task, session
