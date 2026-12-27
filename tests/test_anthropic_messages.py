@@ -336,10 +336,14 @@ def test_first_token_can_be_a_tool_call(server: FakeServer):
     assert reply.duration_ms - reply.time_to_first_token_ms >= 100
 
 
-def test_empty_start_is_not_the_first_token(server: FakeServer):
+# DeepSeek starts an empty part long before it sends the first piece of it. A gateway
+# may send an empty piece, too.
+@pytest.mark.parametrize("empty_pieces", [[], [""]])
+def test_empty_start_is_not_the_first_token(
+    server: FakeServer, empty_pieces: list[str]
+):
     go_on = threading.Event()
-    # DeepSeek starts an empty part long before it sends the first piece of it
-    server.say(go_on, "Hello")
+    server.say(*empty_pieces, go_on, "Hello")
 
     reply = ask_step_by_step(server, go_on)
 

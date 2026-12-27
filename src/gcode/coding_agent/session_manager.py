@@ -58,7 +58,7 @@ class GcodeInfo(BaseModel):
     """Which gcode was running."""
 
     version: str
-    # None when gcode does not run from its own git checkout
+    # None when gcode does not run from its own git checkout, or without git
     commit: str | None
 
 
@@ -69,7 +69,7 @@ class RunStartEntry(SessionEntry):
     model: str
     max_tokens: int
     gcode: GcodeInfo
-    # The project that gcode works in. None when it is not in git.
+    # The project that gcode works in. None outside a git project, or without git.
     git: GitInfo | None
 
 

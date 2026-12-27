@@ -169,7 +169,8 @@ class ErrorEvent(BaseModel):
     message: AssistantMessage
 
 
-# Every reply begins with a StartEvent, and ends with exactly one DoneEvent or ErrorEvent
+# Every reply begins with a StartEvent, and ends with exactly one DoneEvent or ErrorEvent.
+# Only an aborted one just stops.
 AssistantMessageEvent = (
     StartEvent | TextDeltaEvent | ThinkingDeltaEvent | DoneEvent | ErrorEvent
 )

@@ -14,7 +14,6 @@ from anthropic.types import (
     MessageDeltaUsage,
     MessageParam,
     RawContentBlockStartEvent,
-    RawMessageStreamEvent,
     RedactedThinkingBlockParam,
     TextBlockParam,
     ThinkingBlockParam,
@@ -67,6 +66,8 @@ async def stream_anthropic_messages(
     yield StartEvent(partial=reply)
     try:
         async for event in _read_reply(model, context, reply, stopwatch):
+            if event.delta:
+                _record_first_token(reply, stopwatch)
             yield event
         if reply.stop_reason is None:
             raise ConnectionError("The connection closed before the reply was complete")
@@ -87,7 +88,7 @@ async def stream_anthropic_messages(
 
 async def _read_reply(
     model: Model, context: Context, reply: AssistantMessage, stopwatch: Stopwatch
-) -> AsyncIterator[AssistantMessageEvent]:
+) -> AsyncIterator[TextDeltaEvent | ThinkingDeltaEvent]:
     """Send the request, and fill in `reply` while the answer arrives."""
     # Some Providers start a part before the last one is complete, so each event is
     # matched to its part by number
@@ -114,8 +115,6 @@ async def _read_reply(
             stream=True,
         )
         async for event in events:
-            if reply.time_to_first_token_ms is None and _has_content(event):
-                reply.time_to_first_token_ms = stopwatch.elapsed_ms()
             match event.type:
                 case "message_start":
                     reply.response_model = event.message.model
@@ -133,6 +132,9 @@ async def _read_reply(
                         yield TextDeltaEvent(delta=part.text, partial=reply)
                     elif part.type == "thinking" and part.thinking:
                         yield ThinkingDeltaEvent(delta=part.thinking, partial=reply)
+                    elif part.type == "toolCall":
+                        # It has no event of its own, but its name is already here
+                        _record_first_token(reply, stopwatch)
                 case "content_block_delta":
                     part = parts.get(event.index)
                     delta = event.delta
@@ -163,21 +165,10 @@ async def _read_reply(
                         raise RuntimeError(f"The model stopped early: {reason}")
 
 
-def _has_content(event: RawMessageStreamEvent) -> bool:
-    """True when the event brings a piece of the answer, and not only an empty start."""
-    if event.type == "content_block_delta":
-        return True
-    if event.type != "content_block_start":
-        return False
-    block = event.content_block
-    match block.type:
-        case "text":
-            return bool(block.text)
-        case "thinking":
-            return bool(block.thinking)
-        case _:
-            # Such as a Tool Call: its name is already there
-            return True
+def _record_first_token(reply: AssistantMessage, stopwatch: Stopwatch) -> None:
+    """Call this for each piece of the answer. Only the first one counts."""
+    if reply.time_to_first_token_ms is None:
+        reply.time_to_first_token_ms = stopwatch.elapsed_ms()
 
 
 def _start_part(event: RawContentBlockStartEvent) -> AssistantContent | None:

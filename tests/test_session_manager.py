@@ -4,7 +4,6 @@ import json
 import os
 import re
 import resource
-import shutil
 import signal
 import stat
 import subprocess
@@ -202,10 +201,12 @@ def test_says_which_code_it_worked_on(
 
 def test_git_project_without_a_commit(gcode: Gcode, server: FakeServer):
     git(gcode.project, "init", "-b", "main")
+    # git can take the name of this file for a commit
+    (gcode.project / "HEAD").touch()
 
     run_start = run_start_after(gcode, server)
 
-    assert run_start["git"] == {"commit": None, "branch": "main", "dirty": False}
+    assert run_start["git"] == {"commit": None, "branch": "main", "dirty": True}
 
 
 def test_git_project_without_a_branch(gcode: Gcode, server: FakeServer):
@@ -239,14 +240,14 @@ def test_knows_its_own_commit_inside_a_git_hook(gcode: Gcode, server: FakeServer
     assert run_start["gcode"]["commit"] == git(CHECKOUT, "rev-parse", "HEAD")
 
 
-@pytest.mark.parametrize("folder", [".venv/lib/python3.14/site-packages", "vendor"])
-def test_commit_of_another_project_is_not_its_own(
-    gcode: Gcode, server: FakeServer, folder: str
-):
-    shutil.copytree(CHECKOUT / "src" / "gcode", gcode.project / folder / "gcode")
+def test_commit_of_another_project_is_not_its_own(gcode: Gcode, server: FakeServer):
+    # The same place as in gcode's own checkout
+    folder = str(gcode.project / "src")
+    install = ["uv", "pip", "install", "--no-deps", "--target", folder, str(CHECKOUT)]
+    subprocess.run(install, check=True, capture_output=True)
     commit = commit_project(gcode)
     # Python looks here first
-    gcode.env["PYTHONPATH"] = str(gcode.project / folder)
+    gcode.env["PYTHONPATH"] = folder
     gcode.env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     run_start = run_start_after(gcode, server)
