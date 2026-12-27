@@ -184,9 +184,8 @@ def test_api_key_can_come_from_an_environment_variable(
 
 def test_settings_live_in_the_home_folder_by_default(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
-    gcode.settings.rename(gcode.project / ".gcode")
+    gcode.settings.rename(gcode.home / ".gcode")
     del gcode.env["GCODE_HOME"]
-    gcode.env["HOME"] = str(gcode.project)
     server.say("Hello")
 
     result = gcode.run("Say hi")
