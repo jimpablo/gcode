@@ -38,8 +38,12 @@ Everything from one user message until the agent stops. It is made of one or mor
 _Avoid_: task, session
 
 **Turn**:
-One reply from the model, together with running all the tools it asks for.
+One reply from the model, together with running all the tools it asks for. A reply that failed and its **Retries** count as one **Turn**.
 _Avoid_: step
+
+**Retry**:
+Asking the model again after a request failed. It belongs to the same **Turn**.
+_Avoid_: resend, reconnect
 
 **Abort**:
 Stopping a **Run** halfway. The current reply or tool is stopped and cleaned up first, and then the **Run** ends in the usual order.

@@ -1,5 +1,6 @@
 """Shared test tools: the two fake models, and a runner for the real gcode command."""
 
+import asyncio
 import json
 import signal
 import subprocess
@@ -116,6 +117,22 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeServer]:
     monkeypatch.setenv("no_proxy", "127.0.0.1")
     with FakeServer() as fake_server:
         yield fake_server
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Skip every wait of a second or more, and return how long they would have been."""
+    seconds: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(delay: float) -> None:
+        if delay >= 1:
+            seconds.append(delay)
+            delay = 0
+        await real_sleep(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    return seconds
 
 
 @pytest.fixture

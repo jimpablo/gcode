@@ -34,6 +34,7 @@ class Reply:
     text: tuple[str, ...] = ()
     tool_calls: list[ToolCall] = field(default_factory=list)
     error: str = ""
+    can_retry: bool = False
     too_long: bool = False
     stuck: bool = False
 
@@ -78,10 +79,17 @@ class Faux:
         tool_calls = self._make_tool_calls(calls)
         self._replies.append(Reply(tool_calls=tool_calls, too_long=too_long))
 
-    def fail(self, message: str, *calls: tuple[str, dict[str, Any]]) -> None:
-        """Line up a reply that goes wrong, maybe after it asked for tools."""
+    def fail(
+        self, message: str, *calls: tuple[str, dict[str, Any]], can_retry: bool = False
+    ) -> None:
+        """Line up a reply that goes wrong, maybe after it asked for tools.
+
+        `can_retry` means that another try may help.
+        """
         tool_calls = self._make_tool_calls(calls)
-        self._replies.append(Reply(tool_calls=tool_calls, error=message))
+        self._replies.append(
+            Reply(tool_calls=tool_calls, error=message, can_retry=can_retry)
+        )
 
     def get_stuck(self, text: str, *calls: tuple[str, dict[str, Any]]) -> None:
         """Line up a reply that stops halfway and never ends. Only an abort helps."""
@@ -135,7 +143,7 @@ class Faux:
         if reply.error:
             message.stop_reason = "error"
             message.error_message = reply.error
-            yield ErrorEvent(message=message)
+            yield ErrorEvent(message=message, can_retry=reply.can_retry)
         else:
             if reply.too_long:
                 message.stop_reason = "length"

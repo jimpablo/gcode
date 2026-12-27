@@ -43,7 +43,11 @@ class AgentStartEvent(BaseModel):
 
 
 class AgentEndEvent(BaseModel):
-    """Always the last Agent Event. `messages` holds all that this Run added."""
+    """Always the last Agent Event. `messages` holds what this Run added.
+
+    A reply that was followed by a Retry is not in there. After a crash there is only the
+    last reply. To get every message, listen to `message_end`.
+    """
 
     type: Literal["agent_end"] = "agent_end"
     messages: list[Message]
@@ -75,6 +79,17 @@ class MessageUpdateEvent(BaseModel):
 class MessageEndEvent(BaseModel):
     type: Literal["message_end"] = "message_end"
     message: Message
+
+
+class AutoRetryStartEvent(BaseModel):
+    """A request failed. gcode now waits, and then asks the model again."""
+
+    type: Literal["auto_retry_start"] = "auto_retry_start"
+    # 1 for the first Retry
+    attempt: int
+    max_attempts: int
+    delay_ms: int
+    error_message: str
 
 
 class ToolExecutionStartEvent(BaseModel):
@@ -110,6 +125,7 @@ AgentEvent = (
     | MessageStartEvent
     | MessageUpdateEvent
     | MessageEndEvent
+    | AutoRetryStartEvent
     | ToolExecutionStartEvent
     | ToolExecutionUpdateEvent
     | ToolExecutionEndEvent
