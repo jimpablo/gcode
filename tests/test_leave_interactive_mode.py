@@ -1,4 +1,4 @@
-"""Leave the real gcode in every way, also while a command runs."""
+"""Leave the real gcode while it is busy. Nothing may stay behind."""
 
 import os
 import signal
@@ -90,3 +90,15 @@ def test_bug_in_the_screen_stops_the_run_first(gcode: Gcode, server: FakeServer)
     # The error comes after the full screen, or nobody could read it
     _, after = terminal.output.split(LEFT_FULL_SCREEN)
     assert "a bug in the screen" in after
+
+
+def test_leaving_while_something_is_drawn_is_no_bug(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    terminal = Terminal(gcode)
+    terminal.wait_for("Ask gcode to do something")
+
+    # At once, so that gcode leaves before it has drawn the error about /quti
+    terminal.press("/quti\r/quit\r")
+
+    assert terminal.wait_for_exit() == 0
+    assert "Traceback" not in terminal.output

@@ -28,7 +28,7 @@ QUIT_OFFER_MS = 2000
 
 WAITING = "Waiting for the model"
 
-# One word that starts with "/" and has no other "/", so a path goes to the model
+# One word that starts with "/" and has no other "/". "/Users/me" goes to the model.
 COMMAND = re.compile(r"/[^/\s]*")
 
 
@@ -38,10 +38,10 @@ async def run_interactive_mode(session: AgentSession, cwd: Path) -> int:
     # Another program that wants gcode to end, and a closed terminal window
     for number in (signal.SIGTERM, signal.SIGHUP):
         # Programs usually return this number after a signal
-        leave = functools.partial(app.exit, return_code=128 + number)
+        leave = functools.partial(app.leave, return_code=128 + number)
         asyncio.get_running_loop().add_signal_handler(number, leave)
     await app.run_async()
-    # Textual sets it after a bug, and has printed the error by now
+    # After a bug, Textual has set it to 1 and printed the error
     return app.return_code or 0
 
 
@@ -84,7 +84,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         # What the screen still has to draw. A text is an error to show to the user.
         self._events: asyncio.Queue[AgentEvent | Exception | str] = asyncio.Queue()
         session.subscribe(self._events.put_nowait)
-        self._commands = {"/quit": self.exit}
+        self._commands = {"/quit": self.leave}
         # Nobody else keeps the task, and Python may throw away one that nobody keeps
         self._run_task: asyncio.Task[None] | None = None
         # What gcode is doing, and since when. AutoRetryStartEvent is the wait for a Retry.
@@ -106,6 +106,12 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self.set_interval(0.1, self._show_status)
         self._show_footer()
         self._draw_events()
+
+    def leave(self, return_code: int = 0) -> None:
+        # Drawing has to end first. From exit() on, Textual allows no new widgets, and
+        # takes one for a bug.
+        self.workers.cancel_all()
+        self.exit(return_code=return_code)
 
     async def on_unmount(self) -> None:
         """Stop the Run. Textual calls this however gcode ends, also after a bug."""
@@ -131,7 +137,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 self._copy_stop_clear_or_quit(prompt_input)
             case "ctrl+d":
                 if not self._session.is_running and not prompt_input.text:
-                    self.exit()
+                    self.leave()
             case "ctrl+o":
                 self.query_one(Conversation).open_or_close_boxes()
             case _:
@@ -154,7 +160,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         elif prompt_input.text:
             prompt_input.clear()
         elif quits:
-            self.exit()
+            self.leave()
         else:
             self._quit_offer = Stopwatch()
             self._show_status()

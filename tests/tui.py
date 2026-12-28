@@ -135,6 +135,6 @@ async def run_tui(app: InteractiveMode) -> AsyncGenerator[Tui]:
         finally:
             # Leave like a user does. run_test() alone would remove the widgets while
             # gcode still draws in them.
-            app.exit()
+            app.leave()
             while app.is_running:
                 await asyncio.sleep(0.001)
