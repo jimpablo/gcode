@@ -119,9 +119,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
             "/model": self._open_model_list,
             "/quit": self.leave,
         }
-        # One for each message that was sent. The one that started the Run ends with it.
+        # One for each message that was sent. When it starts a Run, the task ends with the
+        # Run. When it joins one, the task ends at once.
         # Nobody else keeps them, and Python may throw away a task that nobody keeps.
-        self._prompts: set[asyncio.Task[None]] = set()
+        self._prompt_tasks: set[asyncio.Task[None]] = set()
         # What gcode is doing, and since when. AutoRetryStartEvent is the wait for a Retry.
         self._activity: str | AutoRetryStartEvent = WAITING
         self._activity_time = Stopwatch()
@@ -154,7 +155,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
     async def on_unmount(self) -> None:
         """Stop the Run. Textual calls this however gcode ends, also after a bug."""
         self._session.abort()
-        await asyncio.gather(*self._prompts)
+        await asyncio.gather(*self._prompt_tasks)
 
     def _handle_key(self, key: str) -> bool:
         """Do what the key stands for. Return False when it is one for the input."""
@@ -299,17 +300,19 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._show_footer()
 
     def _send(self, text: str) -> None:
-        if not self._session.is_running:
-            # A new Run begins. The user may have scrolled up to read something.
-            self.query_one(Conversation).anchor()
-            self._activity = WAITING
-            self._activity_time = Stopwatch()
+        joins_a_run = self._session.is_running
         # Begin right now, or a second Enter could come before the Run has begun
         task = asyncio.create_task(self._prompt(text), eager_start=True)
-        self._prompts.add(task)
-        task.add_done_callback(self._prompts.discard)
+        self._prompt_tasks.add(task)
+        task.add_done_callback(self._prompt_tasks.discard)
+        if joins_a_run:
+            self._show_steering_messages()
+            return
+        # The user may have scrolled up to read something
+        self.query_one(Conversation).anchor()
+        self._activity = WAITING
+        self._activity_time = Stopwatch()
         self._show_status()
-        self._show_steering_messages()
 
     async def _prompt(self, text: str) -> None:
         try:

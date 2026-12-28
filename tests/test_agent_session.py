@@ -1,11 +1,11 @@
 """Listen to AgentSession like a screen does, with a made-up model."""
 
 import asyncio
-import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import read_lines
 from faux import Faux
 
 from gcode.agent.types import AgentEvent
@@ -23,16 +23,16 @@ def session(
     return AgentSession(faux.model, tmp_path, SessionManager(tmp_path, "interactive"))
 
 
-def read_lines(settings: Path) -> list[dict[str, Any]]:
-    """Read the only Session file."""
+def read_only_session(settings: Path) -> list[dict[str, Any]]:
+    """Read all lines of the only Session."""
     (path,) = settings.glob("sessions/*/*.jsonl")
-    text = path.read_text(encoding="utf-8")
-    return [json.loads(line) for line in text.split("\n")[:-1]]
+    return read_lines(path)
 
 
 def read_messages(settings: Path) -> list[dict[str, Any]]:
-    """Return the messages in the only Session file."""
-    return [line["message"] for line in read_lines(settings) if "message" in line]
+    """Return the messages in the only Session."""
+    lines = read_only_session(settings)
+    return [line["message"] for line in lines if line["type"] == "message"]
 
 
 def test_a_screen_hears_the_whole_run(faux: Faux, session: AgentSession):
@@ -93,7 +93,7 @@ def test_message_sent_during_a_run_joins_it(
     session.subscribe(listen)
     asyncio.run(carry_out())
 
-    assert [line["type"] for line in read_lines(tmp_path)] == [
+    assert [line["type"] for line in read_only_session(tmp_path)] == [
         "session",
         "run_start",
         "context",
@@ -127,7 +127,7 @@ def test_message_sent_right_after_a_run_starts_a_new_one(
     session.subscribe(listen)
     asyncio.run(carry_out())
 
-    assert [line["type"] for line in read_lines(tmp_path)] == [
+    assert [line["type"] for line in read_only_session(tmp_path)] == [
         "session",
         "run_start",
         "context",
