@@ -46,6 +46,8 @@ gcode -h                                           # show all options
 
 In a conversation, `Enter` sends your message and `Shift+Enter` starts a new line (or `Ctrl+J`, if your terminal does not know `Shift+Enter`). `Esc` or `Ctrl+C` stops gcode while it works, and you can go on talking.
 
+You can also send a message while gcode works, such as "use tabs". Nothing is stopped: the message waits above the input, and goes in when the current reply and its tools are done. If gcode stops before that, the message comes back into the input.
+
 To leave, type `/quit`. While gcode waits for you, `Ctrl+D` or `Ctrl+C` twice does the same. Before it leaves, also when you just close the window, gcode stops the command that is running and saves the conversation.
 
 Every tool that gcode uses gets a box: green when it worked, red when it failed. `Ctrl+O` opens all boxes to show the full text, and closes them again.

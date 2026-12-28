@@ -345,26 +345,6 @@ async def test_enter_without_a_message_does_nothing(
     assert server.requests == []
 
 
-async def test_enter_during_a_run_keeps_the_text(open_tui: OpenTui, server: FakeServer):
-    end = threading.Event()
-    server.say("Hel", end, "lo")
-    server.say("Bye.")
-
-    async with open_tui() as tui:
-        await tui.send("Go")
-        await tui.wait_for("Hel")
-        await tui.send("too early")
-        end.set()
-        await tui.wait_for("Hello")
-        await tui.wait_for_end()
-        assert len(server.requests) == 1
-        await tui.wait_for("too early")
-        await tui.press("enter")
-        await tui.wait_for("Bye.")
-
-    assert asked(server) == ["Go", "too early"]
-
-
 async def test_ctrl_c_clears_the_input_and_then_quits(open_tui: OpenTui):
     async with open_tui() as tui:
         await tui.type("abc")

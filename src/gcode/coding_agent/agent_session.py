@@ -52,6 +52,11 @@ class AgentSession:
         """True while a Run is going on. Only the Agent knows, so ask here every time."""
         return self._agent.is_running
 
+    @property
+    def steering_messages(self) -> list[str]:
+        """The Steering Messages that wait for the end of a Turn."""
+        return self._agent.steering_messages
+
     def subscribe(self, listener: AgentEventSink) -> None:
         """Call `listener` with every Agent Event. It has to be quick: the Run waits."""
         self._listeners.append(listener)
@@ -60,6 +65,17 @@ class AgentSession:
         """Carry out one Run, and save it in the Session while it happens."""
         self._session_manager.start_run(self.model, self._system_prompt, self.tools)
         await self._agent.prompt(text, self.model)
+
+    def steer(self, text: str) -> bool:
+        """Send a message into the current Run. Return False when there is none.
+
+        Then call `prompt` at once, before anything else can start a Run.
+        """
+        return self._agent.steer(text)
+
+    def take_back_messages(self) -> list[str]:
+        """Return the messages that did not go in before their Run ended. Only once."""
+        return self._agent.take_back_messages()
 
     def abort(self) -> None:
         """Stop the current Run, if there is one."""

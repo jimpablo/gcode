@@ -66,6 +66,13 @@ class InteractiveMode(App[None], inherit_bindings=False):
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
+    #waiting {
+        height: auto;
+        padding: 0 2;
+        color: #888888;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
     PromptInput {
         height: auto;
         max-height: 10;
@@ -98,12 +105,14 @@ class InteractiveMode(App[None], inherit_bindings=False):
     def compose(self) -> ComposeResult:
         yield Conversation(self._session.tools)
         yield Static(id="status", markup=False)
+        yield Static(id="waiting", markup=False)
         yield PromptInput(self._handle_key)
         yield Static(id="footer", markup=False)
 
     def on_mount(self) -> None:
         self.query_one(PromptInput).focus()
         self.set_interval(0.1, self._show_status)
+        self._show_waiting()
         self._show_footer()
         self._draw_events()
 
@@ -128,9 +137,9 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 if COMMAND.fullmatch(text):
                     prompt_input.clear()
                     self._carry_out(text)
-                elif text and not self._session.is_running:
+                elif text:
                     prompt_input.clear()
-                    self._start_run(text)
+                    self._send(text)
             case "escape":
                 self._session.abort()
             case "ctrl+c":
@@ -178,6 +187,13 @@ class InteractiveMode(App[None], inherit_bindings=False):
         names = ", ".join(self._commands)
         self._events.put_nowait(f"Unknown command {command}. Commands: {names}")
 
+    def _send(self, text: str) -> None:
+        # Only the Agent knows whether there is a Run that the message can join
+        if self._session.steer(text):
+            self._show_waiting()
+        else:
+            self._start_run(text)
+
     def _start_run(self, text: str) -> None:
         # The user may have scrolled up to read something
         self.query_one(Conversation).anchor()
@@ -202,8 +218,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
     async def _draw(self, event: AgentEvent | Exception | str) -> None:
         conversation = self.query_one(Conversation)
         if isinstance(event, str | SessionError):
-            # SessionError: the Session could not be written, maybe the disk is full
+            # SessionError: the Session could not be written, maybe the disk is full.
+            # There may be no `agent_end` then.
             await conversation.add_error(str(event))
+            self._take_back_messages()
             return
         if isinstance(event, Exception):
             # A bug in gcode
@@ -224,12 +242,27 @@ class InteractiveMode(App[None], inherit_bindings=False):
                     await conversation.show_preview(self._arrived)
             case "message_end":
                 await conversation.add_message(event.message)
+                self._show_waiting()
                 self._show_footer()
             case "tool_execution_start":
                 self._set_activity(f"Running {event.tool_name}")
                 conversation.start_tool(event.tool_call_id)
             case "auto_retry_start":
                 self._set_activity(event)
+            case "agent_end":
+                self._take_back_messages()
+
+    def _take_back_messages(self) -> None:
+        """Put the messages that did not go in back into the input."""
+        messages = self._session.take_back_messages()
+        if messages:
+            prompt_input = self.query_one(PromptInput)
+            text = "\n\n".join(messages)
+            if prompt_input.text:
+                text += "\n\n"
+            # This keeps the cursor where the user types
+            prompt_input.insert(text, (0, 0))
+        self._show_waiting()
 
     def _set_activity(self, activity: str | AutoRetryStartEvent) -> None:
         if activity != self._activity:
@@ -254,6 +287,16 @@ class InteractiveMode(App[None], inherit_bindings=False):
         seconds = math.ceil(max(0, activity.delay_ms - ms) / 1000)
         attempt = f"{activity.attempt}/{activity.max_attempts}"
         return f"Trying again ({attempt}) in {seconds}s: {activity.error_message}"
+
+    def _show_waiting(self) -> None:
+        """List the messages that wait for the end of a Turn, one line for each."""
+        lines = [
+            f'Waiting: "{" ".join(clean_text(message).split())}"'
+            for message in self._session.steering_messages
+        ]
+        waiting = self.query_one("#waiting", Static)
+        waiting.update("\n".join(lines))
+        waiting.display = bool(lines)
 
     def _show_footer(self) -> None:
         """Show the folder, the Model, and the tokens of this Session."""

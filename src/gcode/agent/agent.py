@@ -33,11 +33,16 @@ class Agent:
         self.messages = list(messages)
         # True from the start of a Run until `agent_end`, also while an abort cleans up
         self.is_running = False
+        # The Steering Messages that wait for the end of a Turn
+        self.steering_messages: list[str] = []
         self._stream = stream
         self._system_prompt = system_prompt
         self._tools = tools
         self._before_tool_call = before_tool_call
         self._listeners: list[AgentEventSink] = []
+        # The ones that were still waiting when their Run ended. Not in the same list, or
+        # the next Run would get them.
+        self._left_over: list[str] = []
         self._run: asyncio.Task[None] | None = None
 
     def subscribe(self, listener: AgentEventSink) -> None:
@@ -70,6 +75,25 @@ class Agent:
         if not run.cancelled():
             run.result()
 
+    def steer(self, text: str) -> bool:
+        """Send a message into the current Run. It goes in after a Turn, one per Turn.
+
+        Return False when no Run is going on. The message then has to start a new one.
+        """
+        if self.is_running:
+            self.steering_messages.append(text)
+        return self.is_running
+
+    def take_back_messages(self) -> list[str]:
+        """Return the messages that did not go in before their Run ended. Only once."""
+        messages, self._left_over = self._left_over, []
+        return messages
+
+    def _take_steering_message(self) -> UserMessage | None:
+        if not self.steering_messages:
+            return None
+        return UserMessage(content=self.steering_messages.pop(0))
+
     async def _run_loop(self, text: str, model: Model) -> None:
         # Set it here, so that even the first listener can abort the Run
         self._run = asyncio.current_task()
@@ -84,12 +108,16 @@ class Agent:
                 self._system_prompt,
                 self._tools,
                 self._before_tool_call,
+                self._take_steering_message,
                 self._emit,
             )
         except Exception as error:  # noqa: BLE001
             self._end_crashed_run(model, error)
         finally:
+            # There is no `agent_end` when a listener fails all the time
             self.is_running = False
+            self._left_over += self.steering_messages
+            self.steering_messages = []
 
     def _end_crashed_run(self, model: Model, error: Exception) -> None:
         """End the Run like any other, with a last reply that says what broke."""
@@ -109,6 +137,9 @@ class Agent:
     def _emit(self, event: AgentEvent) -> None:
         if event.type == "message_end":
             self.messages.append(event.message)
+        elif event.type == "agent_end":
+            # Before anyone hears of it: a message that is sent now starts a new Run
+            self.is_running = False
         for listener in self._listeners:
             listener(event)
 
