@@ -15,7 +15,8 @@ import json
 import os
 import platform
 import secrets
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -122,6 +123,16 @@ class SessionError(Exception):
     """The Session cannot be saved, or gcode cannot go on with it."""
 
 
+@dataclass(frozen=True)
+class SessionInfo:
+    """What a list of Sessions shows about one of them."""
+
+    path: Path
+    # When the last line was written
+    written_at: datetime
+    first_message: str
+
+
 class SessionManager:
     def __init__(self, cwd: Path, mode: Mode) -> None:
         self._cwd = cwd
@@ -138,10 +149,17 @@ class SessionManager:
     @classmethod
     def continue_last(cls, cwd: Path, mode: Mode) -> Self:
         """Go on with the Session of `cwd` that was written to last."""
-        path, lines = _find_last_session(cwd)
+        last = next(find_sessions(cwd), None)
+        if last is None:
+            raise SessionError(f"There is no conversation to go on with in {cwd}")
+        return cls.open(last.path, cwd, mode)
+
+    @classmethod
+    def open(cls, path: Path, cwd: Path, mode: Mode) -> Self:
+        """Go on with the Session in this file. It has to be one of `cwd`."""
         manager = cls(cwd, mode)
         manager._path = path
-        for entry in _read_entries(path, lines):
+        for entry in _read_entries(path):
             manager._remember(entry)
         return manager
 
@@ -221,33 +239,58 @@ class SessionManager:
                 self.messages.append(entry.message)
 
 
-def _find_last_session(cwd: Path) -> tuple[Path, list[bytes]]:
-    """Return the file that was written to last, and its lines."""
+def find_sessions(cwd: Path) -> Iterator[SessionInfo]:
+    """Find the Sessions of `cwd`, the last one written to first."""
     paths = list(_session_folder(cwd).glob("*.jsonl"))
     paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in paths:
-        data = path.read_bytes()
-        # The first message is in line 4. When gcode is killed, or the disk is full, right
-        # at the start, there is a file without one.
-        if data.count(b"\n") < 4:
-            continue
-        lines = data.splitlines()
-        header = json.loads(lines[0])
+        info = _read_start(path, cwd)
+        if info:
+            yield info
+
+
+def _read_start(path: Path, cwd: Path) -> SessionInfo | None:
+    """Read a file up to its first message.
+
+    Return None if it belongs to another folder, or has no message. When gcode is killed,
+    or the disk is full, right at the start, there is a file without one.
+    """
+    written_at = datetime.fromtimestamp(path.stat().st_mtime)
+    with path.open("rb") as file:
+        try:
+            header = json.loads(file.readline())
+        except ValueError:
+            # Cut off
+            return None
         # Another folder can have the same name here, see _session_folder
         if header["cwd"] != str(cwd):
-            continue
+            return None
         if header["version"] > FORMAT_VERSION:
-            raise SessionError(f"A newer gcode saved the Session in {path}")
-        return path, lines
-    raise SessionError(f"There is no conversation to go on with in {cwd}")
+            # Its other lines can look different. SessionManager.open says no to it.
+            return SessionInfo(path, written_at, "(saved by a newer gcode)")
+        for line in file:
+            try:
+                fields = json.loads(line)
+            except ValueError:
+                # Cut off
+                continue
+            if fields.get("type") == "message":
+                # SessionManager.open checks whether the message is complete
+                text = str(fields.get("message", {}).get("content", ""))
+                return SessionInfo(path, written_at, text)
+    return None
 
 
-def _read_entries(path: Path, lines: list[bytes]) -> list[SessionEntry]:
-    """Read the lines after the header, and return the ones that lead to the last one.
+def _read_entries(path: Path) -> list[SessionEntry]:
+    """Read a whole file, and return the lines that lead to the last one.
 
     The way goes from the last line back to the first, by `parent_id`. So a later gcode
     can return to an earlier line and go on from there, and this one still gets it right.
     """
+    lines = path.read_bytes().splitlines()
+    if json.loads(lines[0])["version"] > FORMAT_VERSION:
+        raise SessionError(f"A newer gcode saved the Session in {path}")
+
     entries: dict[str, SessionEntry] = {}
     for number, line in enumerate(lines[1:], start=2):
         try:

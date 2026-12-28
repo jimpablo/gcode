@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 
 from textual.widgets import OptionList
 
-from gcode.coding_agent.interactive.clean_text import clean_line
+from gcode.coding_agent.interactive.clean_text import clean_text
 
 
 class Picker(OptionList, can_focus=False):
@@ -24,7 +24,7 @@ class Picker(OptionList, can_focus=False):
         self, choices: Sequence[str], current: int, on_pick: Callable[[int], None]
     ) -> None:
         """Show the choices, and call `on_pick` with the number of the picked one."""
-        self.set_options(clean_line(choice) for choice in choices)
+        self.set_options(clean_text(choice) for choice in choices)
         self.highlighted = current
         self._on_pick = on_pick
         self.display = True

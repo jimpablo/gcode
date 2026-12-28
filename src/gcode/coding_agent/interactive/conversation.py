@@ -51,6 +51,8 @@ class Conversation(VerticalScroll, can_focus=False):
         self._unfinished = []
         self._preview = None
         await self.remove_children()
+        # The user may have scrolled up in the one before
+        self.anchor()
         for message in messages:
             await self.add_message(message)
         # gcode may have been killed while a tool was running

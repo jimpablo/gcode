@@ -17,7 +17,9 @@ from fake_server import FakeServer
 from faux import Faux
 from tui import Tui, run_tui
 
+from gcode.ai.types import Message
 from gcode.coding_agent.agent_session import AgentSession
+from gcode.coding_agent.interactive.conversation import Conversation
 from gcode.coding_agent.interactive.interactive_mode import InteractiveMode
 from gcode.coding_agent.model_config import select_model
 from gcode.coding_agent.session_manager import SessionManager
@@ -110,6 +112,12 @@ def read_lines(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in lines]
 
 
+def write_lines(path: Path, lines: list[dict[str, Any]]) -> None:
+    """Replace a Session with these lines."""
+    text = "".join(json.dumps(line) + "\n" for line in lines)
+    path.write_text(text, encoding="utf-8")
+
+
 def asked(server: FakeServer) -> list[str]:
     """Return what the user has said, as the model got it in the last request."""
     messages = server.requests[-1].body["messages"]
@@ -178,6 +186,21 @@ def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     return seconds
+
+
+@pytest.fixture
+def draw_replies(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Make the screen slow: it draws no complete reply before this is set."""
+    go_on = asyncio.Event()
+    add_message = Conversation.add_message
+
+    async def add_slowly(self: Conversation, message: Message) -> None:
+        if message.role == "assistant":
+            await go_on.wait()
+        await add_message(self, message)
+
+    monkeypatch.setattr(Conversation, "add_message", add_slowly)
+    return go_on
 
 
 @pytest.fixture
