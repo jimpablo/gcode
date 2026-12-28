@@ -5,7 +5,10 @@ screen takes it out and draws it. So a Run never waits for the screen.
 """
 
 import asyncio
+import functools
 import math
+import re
+import signal
 from pathlib import Path
 
 from textual import work
@@ -25,10 +28,18 @@ QUIT_OFFER_MS = 2000
 
 WAITING = "Waiting for the model"
 
+# One word that starts with "/" and has no other "/", so a path goes to the model
+COMMAND = re.compile(r"/[^/\s]*")
+
 
 async def run_interactive_mode(session: AgentSession, cwd: Path) -> int:
     """Hold the conversation until the user quits. Return the exit code."""
     app = InteractiveMode(session, cwd)
+    # Another program that wants gcode to end, and a closed terminal window
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        # Programs usually return this number after a signal
+        leave = functools.partial(app.exit, return_code=128 + number)
+        asyncio.get_running_loop().add_signal_handler(number, leave)
     await app.run_async()
     # Textual sets it after a bug, and has printed the error by now
     return app.return_code or 0
@@ -70,8 +81,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
         super().__init__()
         self._session = session
         self._cwd = cwd
-        self._events: asyncio.Queue[AgentEvent | Exception] = asyncio.Queue()
+        # What the screen still has to draw. A text is an error to show to the user.
+        self._events: asyncio.Queue[AgentEvent | Exception | str] = asyncio.Queue()
         session.subscribe(self._events.put_nowait)
+        self._commands = {"/quit": self.exit}
         # Nobody else keeps the task, and Python may throw away one that nobody keeps
         self._run_task: asyncio.Task[None] | None = None
         # What gcode is doing, and since when. AutoRetryStartEvent is the wait for a Retry.
@@ -94,13 +107,22 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._show_footer()
         self._draw_events()
 
+    async def on_unmount(self) -> None:
+        """Stop the Run. Textual calls this however gcode ends, also after a bug."""
+        self._session.abort()
+        if self._run_task:
+            await self._run_task
+
     def _handle_key(self, key: str) -> bool:
         """Do what the key stands for. Return False when it is one for the input."""
         prompt_input = self.query_one(PromptInput)
         match key:
             case "enter":
                 text = prompt_input.text.strip()
-                if text and not self._session.is_running:
+                if COMMAND.fullmatch(text):
+                    prompt_input.clear()
+                    self._carry_out(text)
+                elif text and not self._session.is_running:
                     prompt_input.clear()
                     self._start_run(text)
             case "escape":
@@ -141,6 +163,15 @@ class InteractiveMode(App[None], inherit_bindings=False):
         offer = self._quit_offer
         return offer is not None and offer.elapsed_ms() < QUIT_OFFER_MS
 
+    def _carry_out(self, command: str) -> None:
+        if command in self._commands:
+            self._commands[command]()
+            return
+        # The user may have scrolled up, and would not see the error
+        self.query_one(Conversation).anchor()
+        names = ", ".join(self._commands)
+        self._events.put_nowait(f"Unknown command {command}. Commands: {names}")
+
     def _start_run(self, text: str) -> None:
         # The user may have scrolled up to read something
         self.query_one(Conversation).anchor()
@@ -162,10 +193,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
         while True:
             await self._draw(await self._events.get())
 
-    async def _draw(self, event: AgentEvent | Exception) -> None:
+    async def _draw(self, event: AgentEvent | Exception | str) -> None:
         conversation = self.query_one(Conversation)
-        if isinstance(event, SessionError):
-            # The Session could not be written, for example because the disk is full
+        if isinstance(event, str | SessionError):
+            # SessionError: the Session could not be written, maybe the disk is full
             await conversation.add_error(str(event))
             return
         if isinstance(event, Exception):
