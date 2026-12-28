@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 from markdown_it import MarkdownIt
 from textual.containers import VerticalScroll
+from textual.widget import Widget
 from textual.widgets import Markdown, Static
 
 from gcode.ai.types import AssistantMessage, Message
@@ -16,6 +17,19 @@ from gcode.coding_agent.types import ToolDefinition
 def _markdown_parser() -> MarkdownIt:
     # Without this option, words such as <div> are missing on the screen
     return MarkdownIt("gfm-like", {"html": False})
+
+
+def _markdown(text: str) -> Markdown:
+    return Markdown(text, classes="model", parser_factory=_markdown_parser)
+
+
+def _line(text: str, kind: str) -> Static:
+    # Without markup=False, Textual reads words such as [bold] as formatting
+    return Static(clean_text(text), markup=False, classes=kind)
+
+
+def _error(text: str) -> Static:
+    return _line(f"Error: {text}", "error")
 
 
 class Conversation(VerticalScroll, can_focus=False):
@@ -32,11 +46,18 @@ class Conversation(VerticalScroll, can_focus=False):
         # Stay at the end, unless the user scrolls up
         self.anchor()
 
+    async def clear(self) -> None:
+        """Start over with an empty screen."""
+        self._unfinished = []
+        self._preview = None
+        await self.remove_children()
+
     async def show_preview(self, text: str) -> None:
         """Draw the text of a reply that is still arriving. `text` is all of it so far."""
         text = clean_text(text)
         if self._preview is None:
-            self._preview = await self._add_markdown("")
+            self._preview = _markdown("")
+            await self.mount(self._preview)
         # Drawing only the new part is much faster
         new = text.removeprefix(self._preview.source)
         if new:
@@ -48,9 +69,11 @@ class Conversation(VerticalScroll, can_focus=False):
         with self.app.batch_update():
             match message.role:
                 case "user":
-                    await self._add_line(f"> {message.content}", "user")
+                    await self.mount(_line(f"> {message.content}", "user"))
                 case "assistant":
-                    await self._add_reply(message)
+                    # Not at the end: an error may have come in below the preview
+                    reply = self._make_reply(message)
+                    await self.mount_all(reply, before=self._preview)
                 case "toolResult":
                     box = self._find_box(message.tool_call_id)
                     self._unfinished.remove(box)
@@ -64,7 +87,7 @@ class Conversation(VerticalScroll, can_focus=False):
         self._find_box(call_id).start()
 
     async def add_error(self, text: str) -> None:
-        await self._add_line(f"Error: {text}", "error")
+        await self.mount(_error(text))
 
     def open_or_close_boxes(self) -> None:
         self._keep_place()
@@ -85,31 +108,25 @@ class Conversation(VerticalScroll, can_focus=False):
             )
         )
 
-    async def _add_reply(self, reply: AssistantMessage) -> None:
-        for part in reply.content:
-            if part.type == "text":
-                await self._add_markdown(clean_text(part.text))
+    def _make_reply(self, reply: AssistantMessage) -> list[Widget]:
+        widgets: list[Widget] = [
+            _markdown(clean_text(part.text))
+            for part in reply.content
+            if part.type == "text"
+        ]
         self._unfinished = [
             ToolBox(call, self._tools, self._boxes_are_open)
             for call in reply.tool_calls
         ]
-        await self.mount_all(self._unfinished)
+        widgets += self._unfinished
         if reply.stop_reason == "aborted":
-            await self._add_line("Stopped.", "note")
+            widgets.append(_line("Stopped.", "note"))
         elif reply.failed:
-            await self.add_error(reply.error_message or "")
+            widgets.append(_error(reply.error_message or ""))
         elif reply.stop_reason == "length":
-            await self.add_error(CUT_OFF_HINT)
+            widgets.append(_error(CUT_OFF_HINT))
+        return widgets
 
     def _find_box(self, call_id: str) -> ToolBox:
         # The first one: a bad Provider may give two Tool Calls the same id
         return next(box for box in self._unfinished if box.call_id == call_id)
-
-    async def _add_markdown(self, text: str) -> Markdown:
-        markdown = Markdown(text, classes="model", parser_factory=_markdown_parser)
-        await self.mount(markdown)
-        return markdown
-
-    async def _add_line(self, text: str, kind: str) -> None:
-        # Without markup=False, Textual reads words such as [bold] as formatting
-        await self.mount(Static(clean_text(text), markup=False, classes=kind))
