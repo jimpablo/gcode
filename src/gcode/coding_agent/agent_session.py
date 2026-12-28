@@ -23,6 +23,7 @@ class AgentSession:
     def __init__(
         self, model: Model, cwd: Path, session_manager: SessionManager
     ) -> None:
+        # Can be changed. The new Model counts from the next Run on.
         self.model = model
         self._session_manager = session_manager
         self.tools = [

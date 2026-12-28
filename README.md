@@ -48,6 +48,11 @@ In a conversation, `Enter` sends your message and `Shift+Enter` starts a new lin
 
 You can also send a message while gcode works, such as "use tabs". Nothing is stopped: the message waits above the input, and goes in when the current reply and its tools are done. If gcode stops before that, the message comes back into the input.
 
+Two commands work while gcode waits for you:
+
+- `/new` starts an empty conversation, so that an old topic does not confuse the model. gcode also reads your rules again.
+- `/model` lists the models in `models.json`. The one you pick goes on with the same conversation.
+
 To leave, type `/quit`. While gcode waits for you, `Ctrl+D` or `Ctrl+C` twice does the same. Before it leaves, also when you just close the window, gcode stops the command that is running and saves the conversation.
 
 Every tool that gcode uses gets a box: green when it worked, red when it failed. `Ctrl+O` opens all boxes to show the full text, and closes them again.

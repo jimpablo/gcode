@@ -93,8 +93,13 @@ def session_path(gcode: Gcode) -> Path:
 
 def read_session(gcode: Gcode) -> list[dict[str, Any]]:
     """Read all lines of the only Session."""
+    return read_lines(session_path(gcode))
+
+
+def read_lines(path: Path) -> list[dict[str, Any]]:
+    """Read all lines of a Session."""
     # Not splitlines(): that also splits at characters that can be inside a message
-    lines = session_path(gcode).read_text(encoding="utf-8").split("\n")
+    lines = path.read_text(encoding="utf-8").split("\n")
     assert lines.pop() == "", "The last line is not complete"
     return [json.loads(line) for line in lines]
 

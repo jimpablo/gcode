@@ -23,6 +23,11 @@ class Model(BaseModel):
     api_key: str = Field(repr=False)
     max_tokens: int
 
+    @property
+    def name(self) -> str:
+        """What the user calls it, such as deepseek/deepseek-flash."""
+        return f"{self.provider}/{self.id}"
+
 
 class Usage(BaseModel):
     """How many tokens one reply used."""

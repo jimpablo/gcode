@@ -20,8 +20,10 @@ from gcode.ai.stopwatch import Stopwatch
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.interactive.clean_text import clean_line, clean_text
 from gcode.coding_agent.interactive.conversation import Conversation
+from gcode.coding_agent.interactive.picker import Picker
 from gcode.coding_agent.interactive.prompt_input import PromptInput
-from gcode.coding_agent.session_manager import SessionError
+from gcode.coding_agent.model_config import ConfigError, list_models, select_model
+from gcode.coding_agent.session_manager import SessionError, SessionManager
 
 # Ctrl+C has to come twice within this time to quit
 QUIT_OFFER_MS = 2000
@@ -73,6 +75,12 @@ class InteractiveMode(App[None], inherit_bindings=False):
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
+    Picker { max-height: 10; padding: 0 2; background: transparent; }
+    Picker > .option-list--option-highlighted {
+        background: #343541;
+        color: white;
+        text-style: bold;
+    }
     PromptInput {
         height: auto;
         max-height: 10;
@@ -88,10 +96,16 @@ class InteractiveMode(App[None], inherit_bindings=False):
         super().__init__()
         self._session = session
         self._cwd = cwd
-        # What the screen still has to draw. A text is an error to show to the user.
-        self._events: asyncio.Queue[AgentEvent | Exception | str] = asyncio.Queue()
+        # What the screen still has to draw. A text is an error to show to the user, and
+        # an AgentSession is the conversation that takes the place of the old one.
+        self._events: asyncio.Queue[AgentEvent | AgentSession | Exception | str]
+        self._events = asyncio.Queue()
         session.subscribe(self._events.put_nowait)
-        self._commands = {"/quit": self.leave}
+        self._commands = {
+            "/new": self._start_new_session,
+            "/model": self._open_model_list,
+            "/quit": self.leave,
+        }
         # Nobody else keeps the task, and Python may throw away one that nobody keeps
         self._run_task: asyncio.Task[None] | None = None
         # What gcode is doing, and since when. AutoRetryStartEvent is the wait for a Retry.
@@ -106,6 +120,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         yield Conversation(self._session.tools)
         yield Static(id="status", markup=False)
         yield Static(id="steering-messages", markup=False)
+        yield Picker()
         yield PromptInput(self._handle_key)
         yield Static(id="footer", markup=False)
 
@@ -131,7 +146,16 @@ class InteractiveMode(App[None], inherit_bindings=False):
     def _handle_key(self, key: str) -> bool:
         """Do what the key stands for. Return False when it is one for the input."""
         prompt_input = self.query_one(PromptInput)
+        picker = self.query_one(Picker)
         match key:
+            case "up" if picker.is_open:
+                picker.action_cursor_up()
+            case "down" if picker.is_open:
+                picker.action_cursor_down()
+            case "enter" if picker.is_open:
+                picker.action_select()
+            case "escape" if picker.is_open:
+                picker.close()
             case "enter":
                 text = prompt_input.text.strip()
                 if COMMAND.fullmatch(text):
@@ -150,6 +174,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
             case "ctrl+o":
                 self.query_one(Conversation).open_or_close_boxes()
             case _:
+                # The user goes on typing, so the next Enter is for the input
+                picker.close()
                 return False
         return True
 
@@ -158,12 +184,15 @@ class InteractiveMode(App[None], inherit_bindings=False):
         # Every Ctrl+C uses up the offer, so only two in a row can quit
         quits = self._offers_to_quit()
         self._quit_offer = None
+        picker = self.query_one(Picker)
         selected = self.screen.get_selected_text() or prompt_input.selected_text
         if selected:
             self.copy_to_clipboard(selected)
             # So that the next Ctrl+C does something else
             self.screen.clear_selection()
             prompt_input.move_cursor(prompt_input.cursor_location)
+        elif picker.is_open:
+            picker.close()
         elif self._session.is_running:
             self._session.abort()
         elif prompt_input.text:
@@ -179,13 +208,48 @@ class InteractiveMode(App[None], inherit_bindings=False):
         return offer is not None and offer.elapsed_ms() < QUIT_OFFER_MS
 
     def _carry_out(self, command: str) -> None:
-        if command in self._commands:
+        if command not in self._commands:
+            names = ", ".join(self._commands)
+            self._show_error(f"Unknown command {command}. Commands: {names}")
+        elif self._session.is_running and command != "/quit":
+            self._show_error(f"Stop gcode with Esc first, then type {command} again")
+        else:
             self._commands[command]()
-            return
-        # The user may have scrolled up, and would not see the error
+
+    def _show_error(self, text: str) -> None:
+        # The user may have scrolled up, and would not see it
         self.query_one(Conversation).anchor()
-        names = ", ".join(self._commands)
-        self._events.put_nowait(f"Unknown command {command}. Commands: {names}")
+        self._events.put_nowait(text)
+
+    def _start_new_session(self) -> None:
+        # Only the old AgentSession has them, and the screen may be behind
+        self._take_back_steering_messages()
+        manager = SessionManager(self._cwd, "interactive")
+        session = AgentSession(self._session.model, self._cwd, manager)
+        session.subscribe(self._events.put_nowait)
+        self._session = session
+        # The queue may still hold the end of the old conversation. This comes after it.
+        self._events.put_nowait(session)
+
+    def _open_model_list(self) -> None:
+        try:
+            names = list_models()
+        except ConfigError as error:
+            self._show_error(str(error))
+            return
+        name = self._session.model.name
+        # models.json may have changed since gcode started
+        current = names.index(name) if name in names else 0
+        self.query_one(Picker).open(
+            names, current, lambda index: self._change_model(names[index])
+        )
+
+    def _change_model(self, name: str) -> None:
+        try:
+            self._session.model = select_model(name)
+        except ConfigError as error:
+            self._show_error(str(error))
+        self._show_footer()
 
     def _send(self, text: str) -> None:
         # Only the Agent knows whether there is a Run that the message can join
@@ -215,8 +279,12 @@ class InteractiveMode(App[None], inherit_bindings=False):
         while True:
             await self._draw(await self._events.get())
 
-    async def _draw(self, event: AgentEvent | Exception | str) -> None:
+    async def _draw(self, event: AgentEvent | AgentSession | Exception | str) -> None:
         conversation = self.query_one(Conversation)
+        if isinstance(event, AgentSession):
+            await conversation.clear()
+            self._show_footer()
+            return
         if isinstance(event, SessionError):
             # The Session could not be written, maybe the disk is full. The Run is over,
             # but there may be no `agent_end`.
@@ -275,6 +343,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
         text = ""
         if self._session.is_running:
             text = self._describe_activity()
+        elif self.query_one(Picker).is_open:
+            text = "Up and Down to choose, Enter to pick, Esc to leave"
         elif self._offers_to_quit():
             text = "Press Ctrl+C again to quit"
         # What the server said or the name of a tool may have several lines
@@ -300,11 +370,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     def _show_footer(self) -> None:
         """Show the folder, the Model, and the tokens of this Session."""
-        model = self._session.model
         tokens = sum(
             message.usage.total
             for message in self._session.messages
             if message.role == "assistant"
         )
-        text = f"{self._cwd.name}   {model.provider}/{model.id}   {tokens:,} tokens"
+        text = f"{self._cwd.name}   {self._session.model.name}   {tokens:,} tokens"
         self.query_one("#footer", Static).update(clean_text(text))
