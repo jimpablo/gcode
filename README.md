@@ -77,6 +77,8 @@ make check
 
 It checks code style (ruff), types (ty), layers (import-linter) and tests (pytest). Every PR runs the same command.
 
+Some tests only pass by luck. To find them, `make repeat` runs the test files that your branch changes ten times. Every PR runs this too.
+
 The code has three layers. Each layer may only import the ones below it:
 
 | Layer | What it does |

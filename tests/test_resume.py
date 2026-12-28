@@ -389,6 +389,3 @@ async def test_loses_no_waiting_message(
         assert "use tabs" in tui.screen
         assert "Waiting:" not in tui.screen
     never_sent.set()
-
-
-# Only to see how long CI takes
