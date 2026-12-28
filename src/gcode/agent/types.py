@@ -14,6 +14,7 @@ from gcode.ai.types import (
     Tool,
     ToolCall,
     ToolResultMessage,
+    UserMessage,
 )
 
 # The shape of the AI layer's stream(). Tests can pass in something else.
@@ -25,6 +26,10 @@ ToolUpdateCallback = Callable[[str], None]
 # Looks at a Tool Call right before the tool runs. It returns None to let the tool run,
 # or a reason to block it. The model gets to see the reason.
 BeforeToolCall = Callable[[ToolCall], Awaitable[str | None]]
+
+# Returns the next Steering Message, or None when none is waiting. The loop asks after
+# each Turn, and whatever it gets goes in.
+TakeSteeringMessage = Callable[[], UserMessage | None]
 
 
 class AgentTool(Tool):

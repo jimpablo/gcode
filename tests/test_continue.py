@@ -11,6 +11,7 @@ from typing import Any
 from conftest import (
     GCODE,
     Gcode,
+    asked,
     provider,
     read_session,
     session_path,
@@ -19,12 +20,6 @@ from conftest import (
 from fake_server import FakeServer
 
 VERSION_1 = Path(__file__).parent / "sessions" / "version-1.jsonl"
-
-
-def asked(server: FakeServer) -> list[str]:
-    """Return what the user has said, as the model got it in the last request."""
-    messages = server.requests[-1].body["messages"]
-    return [message["content"] for message in messages if message["role"] == "user"]
 
 
 def write_session(path: Path, lines: list[dict[str, Any]]) -> None:

@@ -18,6 +18,7 @@ from gcode.agent.types import (
     MessageStartEvent,
     MessageUpdateEvent,
     StreamFn,
+    TakeSteeringMessage,
     ToolExecutionEndEvent,
     ToolExecutionStartEvent,
     ToolExecutionUpdateEvent,
@@ -51,13 +52,15 @@ async def run_agent_loop(
     system_prompt: str,
     tools: Sequence[AgentTool],
     before_tool_call: BeforeToolCall | None,
+    take_steering_message: TakeSteeringMessage,
     emit: AgentEventSink,
 ) -> None:
     """Answer the prompt. `history` holds the messages from earlier Runs.
 
-    Every Turn gets a reply from the model and runs the tools it wants. The Run is over
-    when the model wants no more tools, or when asking it fails for good.
-    `before_tool_call` can block a tool, and `emit` gets every Agent Event.
+    Every Turn gets a reply from the model and runs the tools it wants. Then one Steering
+    Message can go in. The Run is over when the model wants no more tools and no message
+    is waiting, or when asking it fails for good. `before_tool_call` can block a tool,
+    and `emit` gets every Agent Event.
 
     To abort the Run, cancel the task of this loop. The loop then stops what it is
     doing and still ends the Run in order. The last reply is marked as aborted, and the
@@ -84,9 +87,16 @@ async def run_agent_loop(
             )
         emit(TurnEndEvent(message=reply, tool_results=tool_results))
         new_messages += [reply, *tool_results]
-        if not tool_results:
+        steering_message = None
+        if not reply.failed and not _is_aborted():
+            steering_message = take_steering_message()
+        if not tool_results and not steering_message:
             break
         emit(TurnStartEvent())
+        if steering_message:
+            emit(MessageStartEvent(message=steering_message))
+            emit(MessageEndEvent(message=steering_message))
+            new_messages.append(steering_message)
 
     emit(AgentEndEvent(messages=new_messages))
 
@@ -271,9 +281,13 @@ def _raise_if_aborted() -> None:
     An abort cancels the loop's task. That raises CancelledError only once, in what the
     loop is doing at that moment. This raises it again for all that would come next.
     """
-    task = asyncio.current_task()
-    if task and task.cancelling():
+    if _is_aborted():
         raise asyncio.CancelledError
+
+
+def _is_aborted() -> bool:
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 def _find_tool(name: str, tools: Sequence[AgentTool]) -> AgentTool:

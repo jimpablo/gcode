@@ -38,12 +38,16 @@ The part of the **Agent layer** that remembers the conversation, and starts and 
 _Avoid_: harness (that is all of gcode: everything around the **Model**)
 
 **Run**:
-Everything from one user message until the agent stops. It is made of one or more **Turns**.
+Everything from one user message until the agent stops. It is made of one or more **Turns**. **Steering Messages** can join it on the way.
 _Avoid_: task, session
 
 **Turn**:
 One reply from the model, together with running all the tools it asks for. A reply that failed and its **Retries** count as one **Turn**.
 _Avoid_: step
+
+**Steering Message**:
+A user message that is sent during a **Run** and goes in after the current **Turn**. The **Run** goes on with it.
+_Avoid_: interruption, follow-up
 
 **Retry**:
 Asking the model again after a request failed. It belongs to the same **Turn**.

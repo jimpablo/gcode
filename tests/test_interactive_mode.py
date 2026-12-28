@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from types import ModuleType
 
 import pytest
-from conftest import Gcode, OpenTui, read_session, session_path
+from conftest import Gcode, OpenTui, asked, read_session, session_path
 from fake_server import FakeServer
 from faux import Faux
 
@@ -312,12 +312,6 @@ async def test_stop_while_a_command_runs(
         await tui.wait_for("Still here.")
 
 
-def asked(server: FakeServer) -> list[str]:
-    """Return what the user has said, as the model got it in the last request."""
-    messages = server.requests[-1].body["messages"]
-    return [message["content"] for message in messages if message["role"] == "user"]
-
-
 async def test_a_message_can_have_several_lines(open_tui: OpenTui, server: FakeServer):
     server.say("I see.")
 
@@ -343,26 +337,6 @@ async def test_enter_without_a_message_does_nothing(
         await tui.press("enter", "space", "enter")
 
     assert server.requests == []
-
-
-async def test_enter_during_a_run_keeps_the_text(open_tui: OpenTui, server: FakeServer):
-    end = threading.Event()
-    server.say("Hel", end, "lo")
-    server.say("Bye.")
-
-    async with open_tui() as tui:
-        await tui.send("Go")
-        await tui.wait_for("Hel")
-        await tui.send("too early")
-        end.set()
-        await tui.wait_for("Hello")
-        await tui.wait_for_end()
-        assert len(server.requests) == 1
-        await tui.wait_for("too early")
-        await tui.press("enter")
-        await tui.wait_for("Bye.")
-
-    assert asked(server) == ["Go", "too early"]
 
 
 async def test_ctrl_c_clears_the_input_and_then_quits(open_tui: OpenTui):

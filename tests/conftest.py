@@ -99,6 +99,14 @@ def read_session(gcode: Gcode) -> list[dict[str, Any]]:
     return [json.loads(line) for line in lines]
 
 
+def asked(server: FakeServer) -> list[str]:
+    """Return what the user has said, as the model got it in the last request."""
+    messages = server.requests[-1].body["messages"]
+    texts = [message["content"] for message in messages if message["role"] == "user"]
+    # A list holds Tool Results
+    return [text for text in texts if isinstance(text, str)]
+
+
 def use_tool(
     gcode: Gcode, server: FakeServer, name: str, *calls: dict[str, Any]
 ) -> list[dict[str, Any]]:

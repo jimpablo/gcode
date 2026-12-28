@@ -105,6 +105,24 @@ def run_and_abort(agent: Agent, faux: Faux, moment: str) -> list[AgentEvent]:
     return list(events)
 
 
+def run_and_steer(
+    agent: Agent, faux: Faux, moment: str, *texts: str
+) -> list[AgentEvent]:
+    """Carry out one Run, and send messages when this kind of Agent Event first arrives."""
+    events: list[AgentEvent] = []
+    to_send = list(texts)
+
+    def listen(event: AgentEvent) -> None:
+        events.append(event)
+        while event.type == moment and to_send:
+            assert agent.steer(to_send.pop(0))
+
+    agent.subscribe(listen)
+    asyncio.run(agent.prompt("Go", faux.model))
+    assert to_send == []
+    return events
+
+
 def last_reply(agent: Agent) -> AssistantMessage:
     """Return the last message, and check that it is the model's."""
     message = agent.messages[-1]
@@ -848,3 +866,195 @@ def test_every_listener_gets_every_agent_event(faux: Faux):
 
     assert_complete(first)
     assert first == second
+
+
+def test_steering_message_goes_in_after_the_tool_results(faux: Faux):
+    texts = []
+    faux.call_tools(("echo", {"text": "first"}), ("echo", {"text": "second"}))
+    faux.say("With tabs now")
+    agent = Agent(faux.stream, "", [recording_tool(texts)])
+
+    events = run_and_steer(agent, faux, "tool_execution_start", "use tabs")
+
+    # The tools are not stopped
+    assert texts == ["first", "second"]
+    steering_message = UserMessage(content="use tabs")
+    question = faux.contexts[1].messages
+    roles = [message.role for message in question]
+    assert roles == ["user", "assistant", "toolResult", "toolResult", "user"]
+    assert question[-1] == steering_message
+    start = [event.type for event in events].index("turn_end")
+    assert [describe(event) for event in events[start:]] == [
+        "turn_end",
+        "turn_start",
+        "message_start user",
+        "message_end user",
+        "message_start assistant",
+        "message_update text_delta",
+        "message_end assistant",
+        "turn_end",
+        "agent_end",
+    ]
+    # The conversation and the last Agent Event have it too
+    assert agent.messages == [*question, last_reply(agent)]
+    last_event = events[-1]
+    assert last_event.type == "agent_end"
+    assert last_event.messages == agent.messages
+
+
+def test_steering_message_after_the_last_turn_keeps_the_run_going(faux: Faux):
+    faux.say("Done")
+    faux.say("With tabs now")
+    agent = Agent(faux.stream, "", [])
+
+    events = run_and_steer(agent, faux, "message_update", "use tabs")
+
+    roles = [message.role for message in agent.messages]
+    assert roles == ["user", "assistant", "user", "assistant"]
+    assert faux.contexts[1].messages == agent.messages[:3]
+    assert_complete(events)
+    assert [event.type for event in events].count("agent_end") == 1
+
+
+def test_one_steering_message_goes_in_after_each_turn(faux: Faux):
+    faux.call_tools(("echo", {"text": "Hello"}))
+    faux.say("One")
+    faux.say("Two")
+    agent = Agent(faux.stream, "", [echo_tool(say_it_back)])
+
+    run_and_steer(agent, faux, "tool_execution_start", "first", "second")
+
+    asked = [
+        [message.content for message in context.messages if message.role == "user"]
+        for context in faux.contexts
+    ]
+    assert asked == [["Go"], ["Go", "first"], ["Go", "first", "second"]]
+
+
+def test_no_steering_message_goes_in_before_a_retry(faux: Faux, waits: list[float]):
+    faux.fail("busy", can_retry=True)
+    faux.say("Done")
+    faux.say("With tabs now")
+    agent = Agent(faux.stream, "", [])
+
+    run_and_steer(agent, faux, "auto_retry_start", "use tabs")
+
+    assert faux.contexts[1].messages == [UserMessage(content="Go")]
+    assert faux.contexts[2].messages[-1] == UserMessage(content="use tabs")
+
+
+@pytest.mark.parametrize("failure", ["error", "crash"])
+def test_steering_message_comes_back_when_the_run_fails(faux: Faux, failure: str):
+    async def crash(
+        model: Model, context: Context
+    ) -> AsyncIterator[AssistantMessageEvent]:
+        async for event in faux.stream(model, context):
+            yield event
+        raise KeyError("oops")
+
+    if failure == "error":
+        faux.fail("bad request")
+        agent = Agent(faux.stream, "", [])
+    else:
+        faux.say("Hel")
+        agent = Agent(crash, "", [])
+
+    events = run_and_steer(agent, faux, "message_start", "first", "second")
+
+    assert events[-1].type == "agent_end"
+    assert [message.role for message in agent.messages] == ["user", "assistant"]
+    assert agent.take_back_steering_messages() == ["first", "second"]
+    # They come back only once
+    assert agent.take_back_steering_messages() == []
+
+
+@pytest.mark.parametrize("moment", ["message_update", "tool_execution_update"])
+def test_steering_message_comes_back_after_an_abort(faux: Faux, moment: str):
+    if moment == "message_update":
+        faux.get_stuck("Hel")
+    else:
+        faux.call_tools(("echo", {"text": "Hello"}))
+    agent = Agent(faux.stream, "", [stuck_tool([])])
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == moment:
+            assert agent.steer("before")
+            agent.abort()
+            # The Run still cleans up, so this one does not start a new Run
+            assert agent.steer("after")
+
+    agent.subscribe(listen)
+    asyncio.run(agent.prompt("Go", faux.model))
+
+    assert last_reply(agent).stop_reason == "aborted"
+    assert [m.content for m in agent.messages if m.role == "user"] == ["Go"]
+    assert agent.take_back_steering_messages() == ["before", "after"]
+    # The next Run does not get them. Its reply is empty, so `listen` stays quiet.
+    faux.say()
+    asyncio.run(agent.prompt("Go on", faux.model))
+    assert agent.take_back_steering_messages() == []
+
+
+def test_message_sent_right_at_agent_end_starts_a_new_run(faux: Faux):
+    events: list[AgentEvent] = []
+    late: list[asyncio.Task[None]] = []
+    faux.say("Done")
+    faux.say("Done again")
+    faux.say("With tabs now")
+    agent = Agent(faux.stream, "", [])
+
+    def send() -> None:
+        """Do what the screen does. The first prompt() has not returned yet."""
+        assert not agent.steer("One more")
+        run = agent.prompt("One more", faux.model)
+        late.append(asyncio.create_task(run, eager_start=True))
+        # The end of the first Run does not disturb the second one
+        assert agent.steer("use tabs")
+
+    def listen(event: AgentEvent) -> None:
+        events.append(event)
+        if event.type == "agent_end" and not late:
+            # As soon as the Agent has finished what it is doing
+            asyncio.get_running_loop().call_soon(send)
+
+    async def carry_out() -> None:
+        await agent.prompt("Go", faux.model)
+        await late[0]
+
+    agent.subscribe(listen)
+    asyncio.run(carry_out())
+
+    assert_complete(events)
+    assert [event.type for event in events].count("agent_start") == 2
+    asked = [message.content for message in agent.messages if message.role == "user"]
+    assert asked == ["Go", "One more", "use tabs"]
+    assert agent.take_back_steering_messages() == []
+
+
+def test_message_without_a_run_does_not_wait(faux: Faux):
+    agent = Agent(faux.stream, "", [])
+
+    assert not agent.steer("Hello")
+
+    assert agent.steering_messages == []
+    assert agent.take_back_steering_messages() == []
+
+
+def test_agent_says_which_steering_messages_wait(faux: Faux):
+    faux.call_tools(("echo", {"text": "Hello"}))
+    faux.say("One")
+    faux.say("Two")
+    agent = Agent(faux.stream, "", [echo_tool(say_it_back)])
+    waiting: list[list[str]] = []
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "tool_execution_start":
+            agent.steer("first")
+            agent.steer("second")
+        elif event.type == "turn_start":
+            waiting.append(list(agent.steering_messages))
+
+    agent.subscribe(listen)
+    asyncio.run(agent.prompt("Go", faux.model))
+
+    assert waiting == [[], ["second"], []]
