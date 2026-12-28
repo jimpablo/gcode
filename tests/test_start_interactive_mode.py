@@ -5,7 +5,7 @@ import subprocess
 import pytest
 from conftest import GCODE, Gcode, provider, read_session
 from fake_server import FakeServer
-from terminal import Terminal
+from terminal import LEFT_FULL_SCREEN, Terminal
 
 
 def test_gcode_alone_opens_a_conversation(gcode: Gcode, server: FakeServer):
@@ -22,8 +22,7 @@ def test_gcode_alone_opens_a_conversation(gcode: Gcode, server: FakeServer):
     terminal.press("\x04")
 
     assert terminal.wait_for_exit() == 0
-    # The code that leaves the full screen
-    assert "\x1b[?1049l" in terminal.output
+    assert LEFT_FULL_SCREEN in terminal.output
     lines = read_session(gcode)
     runs = [line for line in lines if line["type"] == "run_start"]
     assert [run["mode"] for run in runs] == ["interactive", "interactive"]

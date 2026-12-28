@@ -15,22 +15,31 @@ from conftest import GCODE, Gcode
 # The codes that Textual puts between the words
 CODES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b.")
 
+# gcode has left the full screen, and the terminal is as before
+LEFT_FULL_SCREEN = "\x1b[?1049l"
+
 
 class Terminal:
-    def __init__(self, gcode: Gcode, *args: str, without: str = "") -> None:
+    def __init__(
+        self, gcode: Gcode, *args: str, program: str = str(GCODE), without: str = ""
+    ) -> None:
         """`without` names a stream that is not connected to the terminal."""
         # The test holds one end. gcode gets the other one, and takes it for a terminal.
         self._our_end, its_end = pty.openpty()
         rows, columns = 40, 100
         size = struct.pack("HHHH", rows, columns, 0, 0)
         fcntl.ioctl(its_end, termios.TIOCSWINSZ, size)
+        # The first program of a new session gets the first terminal that it opens as its
+        # own. Only then does the system tell it when the window is closed.
+        take_it = f': <>"{os.ttyname(its_end)}"; exec "$@"'
         self.process = subprocess.Popen(
-            [GCODE, *args],
+            ["sh", "-c", take_it, "sh", program, *args],
             cwd=gcode.cwd,
             env=gcode.env | {"TERM": "xterm-256color"},
             stdin=subprocess.DEVNULL if without == "stdin" else its_end,
             stdout=subprocess.DEVNULL if without == "stdout" else its_end,
             stderr=subprocess.DEVNULL if without == "stderr" else its_end,
+            start_new_session=True,
             text=True,
         )
         gcode.processes.append(self.process)
@@ -52,6 +61,10 @@ class Terminal:
         while text not in CODES.sub("", self.output):
             assert time.monotonic() < deadline, f"No {text!r} in {self.output!r}"
             assert self._read(), f"gcode ended without {text!r}: {self.output!r}"
+
+    def close(self) -> None:
+        """Close the window. gcode then gets SIGHUP, and nobody reads what it writes."""
+        os.close(self._our_end)
 
     def wait_for_exit(self) -> int:
         """Wait until gcode has ended, and return its exit code."""
