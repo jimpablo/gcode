@@ -18,7 +18,7 @@ from textual.widgets import Static
 from gcode.agent.types import AgentEvent, AutoRetryStartEvent
 from gcode.ai.stopwatch import Stopwatch
 from gcode.coding_agent.agent_session import AgentSession
-from gcode.coding_agent.interactive.clean_text import clean_text
+from gcode.coding_agent.interactive.clean_text import clean_line, clean_text
 from gcode.coding_agent.interactive.conversation import Conversation
 from gcode.coding_agent.interactive.prompt_input import PromptInput
 from gcode.coding_agent.session_manager import SessionError
@@ -66,7 +66,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
-    #waiting {
+    #steering-messages {
         height: auto;
         padding: 0 2;
         color: #888888;
@@ -105,14 +105,14 @@ class InteractiveMode(App[None], inherit_bindings=False):
     def compose(self) -> ComposeResult:
         yield Conversation(self._session.tools)
         yield Static(id="status", markup=False)
-        yield Static(id="waiting", markup=False)
+        yield Static(id="steering-messages", markup=False)
         yield PromptInput(self._handle_key)
         yield Static(id="footer", markup=False)
 
     def on_mount(self) -> None:
         self.query_one(PromptInput).focus()
         self.set_interval(0.1, self._show_status)
-        self._show_waiting()
+        self._show_steering_messages()
         self._show_footer()
         self._draw_events()
 
@@ -190,7 +190,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
     def _send(self, text: str) -> None:
         # Only the Agent knows whether there is a Run that the message can join
         if self._session.steer(text):
-            self._show_waiting()
+            self._show_steering_messages()
         else:
             self._start_run(text)
 
@@ -217,11 +217,12 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     async def _draw(self, event: AgentEvent | Exception | str) -> None:
         conversation = self.query_one(Conversation)
+        if isinstance(event, SessionError):
+            # The Session could not be written, maybe the disk is full. The Run is over,
+            # but there may be no `agent_end`.
+            self._take_back_steering_messages()
         if isinstance(event, str | SessionError):
-            # SessionError: the Session could not be written, maybe the disk is full.
-            # There may be no `agent_end` then.
             await conversation.add_error(str(event))
-            self._take_back_messages()
             return
         if isinstance(event, Exception):
             # A bug in gcode
@@ -242,7 +243,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
                     await conversation.show_preview(self._arrived)
             case "message_end":
                 await conversation.add_message(event.message)
-                self._show_waiting()
+                self._show_steering_messages()
                 self._show_footer()
             case "tool_execution_start":
                 self._set_activity(f"Running {event.tool_name}")
@@ -250,11 +251,11 @@ class InteractiveMode(App[None], inherit_bindings=False):
             case "auto_retry_start":
                 self._set_activity(event)
             case "agent_end":
-                self._take_back_messages()
+                self._take_back_steering_messages()
 
-    def _take_back_messages(self) -> None:
+    def _take_back_steering_messages(self) -> None:
         """Put the messages that did not go in back into the input."""
-        messages = self._session.take_back_messages()
+        messages = self._session.take_back_steering_messages()
         if messages:
             prompt_input = self.query_one(PromptInput)
             text = "\n\n".join(messages)
@@ -262,7 +263,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 text += "\n\n"
             # This keeps the cursor where the user types
             prompt_input.insert(text, (0, 0))
-        self._show_waiting()
+        self._show_steering_messages()
 
     def _set_activity(self, activity: str | AutoRetryStartEvent) -> None:
         if activity != self._activity:
@@ -277,8 +278,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         elif self._offers_to_quit():
             text = "Press Ctrl+C again to quit"
         # What the server said or the name of a tool may have several lines
-        text = " ".join(clean_text(text).split())
-        self.query_one("#status", Static).update(text)
+        self.query_one("#status", Static).update(clean_line(text))
 
     def _describe_activity(self) -> str:
         activity, ms = self._activity, self._activity_time.elapsed_ms()
@@ -288,15 +288,15 @@ class InteractiveMode(App[None], inherit_bindings=False):
         attempt = f"{activity.attempt}/{activity.max_attempts}"
         return f"Trying again ({attempt}) in {seconds}s: {activity.error_message}"
 
-    def _show_waiting(self) -> None:
+    def _show_steering_messages(self) -> None:
         """List the messages that wait for the end of a Turn, one line for each."""
         lines = [
-            f'Waiting: "{" ".join(clean_text(message).split())}"'
+            f'Waiting: "{clean_line(message)}"'
             for message in self._session.steering_messages
         ]
-        waiting = self.query_one("#waiting", Static)
-        waiting.update("\n".join(lines))
-        waiting.display = bool(lines)
+        widget = self.query_one("#steering-messages", Static)
+        widget.update("\n".join(lines))
+        widget.display = bool(lines)
 
     def _show_footer(self) -> None:
         """Show the folder, the Model, and the tokens of this Session."""

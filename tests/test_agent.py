@@ -963,9 +963,9 @@ def test_steering_message_comes_back_when_the_run_fails(faux: Faux, failure: str
 
     assert events[-1].type == "agent_end"
     assert [message.role for message in agent.messages] == ["user", "assistant"]
-    assert agent.take_back_messages() == ["first", "second"]
+    assert agent.take_back_steering_messages() == ["first", "second"]
     # They come back only once
-    assert agent.take_back_messages() == []
+    assert agent.take_back_steering_messages() == []
 
 
 @pytest.mark.parametrize("moment", ["message_update", "tool_execution_update"])
@@ -988,11 +988,11 @@ def test_steering_message_comes_back_after_an_abort(faux: Faux, moment: str):
 
     assert last_reply(agent).stop_reason == "aborted"
     assert [m.content for m in agent.messages if m.role == "user"] == ["Go"]
-    assert agent.take_back_messages() == ["before", "after"]
+    assert agent.take_back_steering_messages() == ["before", "after"]
     # The next Run does not get them. Its reply is empty, so `listen` stays quiet.
     faux.say()
     asyncio.run(agent.prompt("Go on", faux.model))
-    assert agent.take_back_messages() == []
+    assert agent.take_back_steering_messages() == []
 
 
 def test_message_sent_right_at_agent_end_starts_a_new_run(faux: Faux):
@@ -1000,14 +1000,22 @@ def test_message_sent_right_at_agent_end_starts_a_new_run(faux: Faux):
     late: list[asyncio.Task[None]] = []
     faux.say("Done")
     faux.say("Done again")
+    faux.say("With tabs now")
     agent = Agent(faux.stream, "", [])
+
+    def send() -> None:
+        """Do what the screen does. The first prompt() has not returned yet."""
+        assert not agent.steer("One more")
+        run = agent.prompt("One more", faux.model)
+        late.append(asyncio.create_task(run, eager_start=True))
+        # The end of the first Run does not disturb the second one
+        assert agent.steer("use tabs")
 
     def listen(event: AgentEvent) -> None:
         events.append(event)
         if event.type == "agent_end" and not late:
-            assert not agent.steer("One more")
-            run = agent.prompt("One more", faux.model)
-            late.append(asyncio.create_task(run))
+            # As soon as the Agent has finished what it is doing
+            asyncio.get_running_loop().call_soon(send)
 
     async def carry_out() -> None:
         await agent.prompt("Go", faux.model)
@@ -1018,8 +1026,9 @@ def test_message_sent_right_at_agent_end_starts_a_new_run(faux: Faux):
 
     assert_complete(events)
     assert [event.type for event in events].count("agent_start") == 2
-    assert [m.content for m in agent.messages if m.role == "user"] == ["Go", "One more"]
-    assert agent.take_back_messages() == []
+    asked = [message.content for message in agent.messages if message.role == "user"]
+    assert asked == ["Go", "One more", "use tabs"]
+    assert agent.take_back_steering_messages() == []
 
 
 def test_message_without_a_run_does_not_wait(faux: Faux):
@@ -1028,7 +1037,7 @@ def test_message_without_a_run_does_not_wait(faux: Faux):
     assert not agent.steer("Hello")
 
     assert agent.steering_messages == []
-    assert agent.take_back_messages() == []
+    assert agent.take_back_steering_messages() == []
 
 
 def test_agent_says_which_steering_messages_wait(faux: Faux):

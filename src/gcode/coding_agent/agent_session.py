@@ -73,9 +73,9 @@ class AgentSession:
         """
         return self._agent.steer(text)
 
-    def take_back_messages(self) -> list[str]:
+    def take_back_steering_messages(self) -> list[str]:
         """Return the messages that did not go in before their Run ended. Only once."""
-        return self._agent.take_back_messages()
+        return self._agent.take_back_steering_messages()
 
     def abort(self) -> None:
         """Stop the current Run, if there is one."""

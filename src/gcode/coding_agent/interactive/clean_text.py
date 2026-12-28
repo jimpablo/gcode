@@ -26,3 +26,8 @@ def clean_text(text: str) -> str:
     When a text grows, what is already clean stays as it is.
     """
     return CODES.sub("", LINE_ENDS.sub("\n", text))
+
+
+def clean_line(text: str) -> str:
+    """Do what clean_text does, and put everything on one line."""
+    return " ".join(clean_text(text).split())

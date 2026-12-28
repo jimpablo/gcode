@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 from types import ModuleType
 
 import pytest
-from conftest import Gcode, OpenTui, read_session, session_path
+from conftest import Gcode, OpenTui, asked, read_session, session_path
 from fake_server import FakeServer
 from faux import Faux
 
@@ -310,12 +310,6 @@ async def test_stop_while_a_command_runs(
             os.killpg(int(started.read_text(encoding="utf-8")), 0)
         await tui.send("Go on")
         await tui.wait_for("Still here.")
-
-
-def asked(server: FakeServer) -> list[str]:
-    """Return what the user has said, as the model got it in the last request."""
-    messages = server.requests[-1].body["messages"]
-    return [message["content"] for message in messages if message["role"] == "user"]
 
 
 async def test_a_message_can_have_several_lines(open_tui: OpenTui, server: FakeServer):

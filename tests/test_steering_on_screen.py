@@ -2,7 +2,8 @@
 
 import threading
 
-from conftest import Gcode, OpenTui, read_session, session_path
+import pytest
+from conftest import Gcode, OpenTui, asked, read_session, session_path
 from fake_server import FakeServer
 
 # Runs until the test writes the file "go"
@@ -39,23 +40,20 @@ async def test_message_goes_in_after_the_turn(
     assert steering_message == {"role": "user", "content": "use tabs"}
 
 
-def asked(server: FakeServer) -> list[str]:
-    """Return what the user has said, as the model got it in the last request."""
-    messages = server.requests[-1].body["messages"]
-    texts = [message["content"] for message in messages if message["role"] == "user"]
-    # A list holds Tool Results
-    return [text for text in texts if isinstance(text, str)]
-
-
+@pytest.mark.parametrize("activity", ["Working", "Running bash"])
 async def test_waiting_messages_come_back_when_the_run_is_stopped(
-    open_tui: OpenTui, server: FakeServer
+    open_tui: OpenTui, server: FakeServer, activity: str
 ):
-    server.call_tools(("bash", {"command": WAIT_FOR_GO}))
+    never_sent = threading.Event()
+    if activity == "Working":
+        server.say("Hel", never_sent, "lo")
+    else:
+        server.call_tools(("bash", {"command": WAIT_FOR_GO}))
     server.say("I see.")
 
     async with open_tui() as tui:
         await tui.send("Fix it")
-        await tui.wait_for("Running bash... ")
+        await tui.wait_for(f"{activity}... ")
         await tui.send("use tabs")
         await tui.send("and\nno spaces")
         await tui.paste("typing")
@@ -70,6 +68,7 @@ async def test_waiting_messages_come_back_when_the_run_is_stopped(
         await tui.type("!")
         await tui.press("enter")
         await tui.wait_for("I see.")
+    never_sent.set()
 
     assert asked(server) == ["Fix it", "use tabs\n\nand\nno spaces\n\ntyping!"]
 

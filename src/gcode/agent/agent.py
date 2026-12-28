@@ -31,7 +31,8 @@ class Agent:
     ) -> None:
         # The conversation goes on after these
         self.messages = list(messages)
-        # True from the start of a Run until `agent_end`, also while an abort cleans up
+        # True from the start of a Run until all listeners have heard `agent_end`, also
+        # while an abort cleans up
         self.is_running = False
         # The Steering Messages that wait for the end of a Turn
         self.steering_messages: list[str] = []
@@ -40,8 +41,8 @@ class Agent:
         self._tools = tools
         self._before_tool_call = before_tool_call
         self._listeners: list[AgentEventSink] = []
-        # The ones that were still waiting when their Run ended. Not in the same list, or
-        # the next Run would get them.
+        # The Steering Messages that were still waiting when their Run ended. They have a
+        # list of their own, or the next Run would get them.
         self._left_over: list[str] = []
         self._run: asyncio.Task[None] | None = None
 
@@ -84,7 +85,7 @@ class Agent:
             self.steering_messages.append(text)
         return self.is_running
 
-    def take_back_messages(self) -> list[str]:
+    def take_back_steering_messages(self) -> list[str]:
         """Return the messages that did not go in before their Run ended. Only once."""
         messages, self._left_over = self._left_over, []
         return messages
@@ -114,7 +115,6 @@ class Agent:
         except Exception as error:  # noqa: BLE001
             self._end_crashed_run(model, error)
         finally:
-            # There is no `agent_end` when a listener fails all the time
             self.is_running = False
             self._left_over += self.steering_messages
             self.steering_messages = []
@@ -137,9 +137,6 @@ class Agent:
     def _emit(self, event: AgentEvent) -> None:
         if event.type == "message_end":
             self.messages.append(event.message)
-        elif event.type == "agent_end":
-            # Before anyone hears of it: a message that is sent now starts a new Run
-            self.is_running = False
         for listener in self._listeners:
             listener(event)
 
