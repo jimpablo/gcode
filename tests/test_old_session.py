@@ -118,4 +118,6 @@ async def test_message_that_comes_before_all_is_drawn_is_drawn_once(
         draw_replies.set()
         await tui.wait_for("Bye.")
         assert tui.talk == ["> Say hi", "Hello.", "> Say bye", "Bye."]
+
+
 # Only to see how long CI takes
