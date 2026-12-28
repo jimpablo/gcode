@@ -280,7 +280,7 @@ async def test_tool_that_never_ran_does_not_wait_forever(
         # The error is long
         while "$ echo two" not in tui.screen:
             await tui.scroll_up()
-        assert "Interrupted. It may have partly run." in tui.talk
+        assert "Interrupted. gcode does not know how far it got." in tui.talk
         assert tui.color_behind("$ echo two") == "red"
 
 

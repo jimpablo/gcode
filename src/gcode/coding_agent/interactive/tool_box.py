@@ -54,31 +54,28 @@ class ToolBox(Widget):
         self._stopwatch = None
         if self._view.shows_time:
             self._took_ms = result.duration_ms
+        self._show_result(result.content, result.is_error)
+
+    def mark_interrupted(self) -> None:
+        """Say that no Tool Result will come, for example because gcode was killed."""
+        text = "Interrupted. gcode does not know how far it got."
+        self._show_result(text, is_error=True)
+
+    def _show_result(self, text: str, is_error: bool) -> None:
         view = self._view
-        if result.is_error:
+        if is_error:
             # The error takes the place of the body, and looks the same for every tool
             self._view = view = ToolView(
                 name=view.name, subject=view.subject, details=view.details
             )
         if view.body is None:
-            color = RED if result.is_error else DIM
-            self._lines = _split(result.content, color)
-            main_text = re.sub(view.details, "", result.content)
+            color = RED if is_error else DIM
+            self._lines = _split(text, color)
+            main_text = re.sub(view.details, "", text)
             self._main_lines = _split(main_text, color)
-        self.set_class(result.is_error, "failed")
-        self.set_class(not result.is_error, "worked")
+        self.set_class(is_error, "failed")
+        self.set_class(not is_error, "worked")
         self.refresh(layout=True)
-
-    def interrupt(self) -> None:
-        """Say that no Tool Result will come, for example because gcode was killed."""
-        self.finish(
-            ToolResultMessage(
-                tool_call_id=self.call_id,
-                tool_name=self._view.name,
-                content="Interrupted. It may have partly run.",
-                is_error=True,
-            )
-        )
 
     def set_open(self, is_open: bool) -> None:
         """Show all of the text, or only a part."""

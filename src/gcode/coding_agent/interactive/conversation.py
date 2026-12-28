@@ -46,11 +46,15 @@ class Conversation(VerticalScroll, can_focus=False):
         # Stay at the end, unless the user scrolls up
         self.anchor()
 
-    async def clear(self) -> None:
-        """Start over with an empty screen."""
+    async def show(self, messages: Sequence[Message]) -> None:
+        """Draw a whole conversation in place of the one that is on the screen."""
         self._unfinished = []
         self._preview = None
         await self.remove_children()
+        for message in messages:
+            await self.add_message(message)
+        # gcode may have been killed while a tool was running
+        self._mark_interrupted_tools()
 
     async def show_preview(self, text: str) -> None:
         """Draw the text of a reply that is still arriving. `text` is all of it so far."""
@@ -68,7 +72,7 @@ class Conversation(VerticalScroll, can_focus=False):
         # In a batch, so that the screen never shows both
         with self.app.batch_update():
             if message.role != "toolResult":
-                self.interrupt_tools()
+                self._mark_interrupted_tools()
             match message.role:
                 case "user":
                     await self.mount(_line(f"> {message.content}", "user"))
@@ -85,12 +89,6 @@ class Conversation(VerticalScroll, can_focus=False):
             if self._preview:
                 await self._preview.remove()
                 self._preview = None
-
-    def interrupt_tools(self) -> None:
-        """Give up on the Tool Calls without a Tool Result. None will come anymore."""
-        for box in self._unfinished:
-            box.interrupt()
-        self._unfinished = []
 
     def start_tool(self, call_id: str) -> None:
         self._find_box(call_id).start()
@@ -116,6 +114,12 @@ class Conversation(VerticalScroll, can_focus=False):
                 y=first.virtual_region.y, animate=False, release_anchor=False
             )
         )
+
+    def _mark_interrupted_tools(self) -> None:
+        """Do it for all that have no Tool Result yet. None will come anymore."""
+        for box in self._unfinished:
+            box.mark_interrupted()
+        self._unfinished = []
 
     def _make_widgets(self, reply: AssistantMessage) -> list[Widget]:
         widgets: list[Widget] = [

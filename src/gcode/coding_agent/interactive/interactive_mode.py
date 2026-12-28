@@ -286,11 +286,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
     async def _draw(self, event: AgentEvent | list[Message] | Exception | str) -> None:
         conversation = self.query_one(Conversation)
         if isinstance(event, list):
-            await conversation.clear()
-            for message in event:
-                await conversation.add_message(message)
-            # gcode may have been killed while a tool was running
-            conversation.interrupt_tools()
+            await conversation.show(event)
             self._show_footer()
             return
         if isinstance(event, SessionError):

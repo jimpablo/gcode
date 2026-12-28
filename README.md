@@ -56,9 +56,9 @@ Two commands work while gcode waits for you:
 
 To leave, type `/quit`. While gcode waits for you, `Ctrl+D` or `Ctrl+C` twice does the same. Before it leaves, also when you just close the window, gcode stops the command that is running and saves the conversation.
 
-`gcode --continue` opens the last conversation of this folder again. It looks as it did before, with every box, and you can go on where you stopped.
-
 Every tool that gcode uses gets a box: green when it worked, red when it failed. `Ctrl+O` opens all boxes to show the full text, and closes them again.
+
+`gcode --continue` opens the last conversation of this folder again. It looks as it did before, with every box, and you can go on where you stopped.
 
 gcode follows the rules in your project's `AGENTS.md`, or in `CLAUDE.md` if there is no `AGENTS.md`. Rules for all your projects go in `~/.agents/AGENTS.md`.
 

@@ -169,6 +169,9 @@ def test_session_that_cannot_be_opened_is_an_error_before_the_screen(
     gcode.run("Say hi")
     gcode.write_models({"fake": provider(server, "other")})
     refuse("does not list fake/model")
+    no_key = provider(server, "model") | {"apiKey": "$GCODE_TEST_NO_KEY"}
+    gcode.write_models({"fake": no_key})
+    refuse("GCODE_TEST_NO_KEY is not set")
 
     path = session_path(gcode)
     saved = path.read_text(encoding="utf-8")

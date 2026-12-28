@@ -1,11 +1,10 @@
 """Open an old Session in the TUI. The fake server plays the model."""
 
 import asyncio
-import os
-import signal
+import threading
 
 import pytest
-from conftest import Gcode, OpenTui, wait_for_text
+from conftest import Gcode, OpenTui, kill_while_a_command_runs
 from fake_server import FakeServer
 
 from gcode.ai.types import Message
@@ -52,44 +51,41 @@ async def test_old_session_looks_as_it_did_when_it_happened(
 async def test_tool_that_was_interrupted_by_a_kill_has_a_red_box(
     open_tui: OpenTui, gcode: Gcode, server: FakeServer
 ):
-    started = gcode.project / "started"
-    server.call_tools(
-        ("bash", {"command": "echo one"}),
-        # A kill leaves the command alone. With `exec` it has only this one process.
-        ("bash", {"command": "echo $$ > started; exec sleep 60"}),
-        ("write", {"path": "three.txt", "content": "Hi"}),
-    )
-    process = gcode.start("Do three things")
-    wait_for_text(started)
-    process.kill()
-    process.communicate(timeout=20)
-    os.kill(int(started.read_text(encoding="utf-8")), signal.SIGKILL)
-    server.say("I'll look at it.")
+    kill_while_a_command_runs(gcode, server)
+    never_sent = threading.Event()
+    server.say("I'll look", never_sent)
 
-    for _ in range(2):
-        async with open_tui(go_on=True) as tui:
-            await tui.wait_for("three.txt")
-            await tui.wait_until(
-                lambda: tui.color_behind("three.txt") == "red", "The box is not red"
-            )
-            interrupted = "Interrupted. It may have partly run."
-            talk = [line for line in tui.talk if not line.startswith("Took")]
-            assert talk[:7] == [
-                "> Do three things",
-                "$ echo one",
-                "one",
-                "$ echo $$ > started; exec sleep 60",
-                interrupted,
-                "write three.txt",
-                interrupted,
-            ]
-            assert tui.color_behind("$ echo one") == "green"
-            assert tui.color_behind("$ echo $$") == "red"
-            # The second time, the conversation has gone on below the boxes
-            if len(talk) == 7:
-                await tui.send("Go on")
-            await tui.wait_for("I'll look at it.")
-            await tui.wait_for_end()
+    async with open_tui(go_on=True) as tui:
+        await tui.wait_until(
+            lambda: (
+                "three.txt" in tui.screen and tui.color_behind("three.txt") == "red"
+            ),
+            "No red box",
+        )
+        assert [line for line in tui.talk if not line.startswith("Took")] == [
+            "> Do three things",
+            "$ echo one",
+            "one",
+            "$ echo $$ >> started; exec sleep 60",
+            "Interrupted. gcode does not know how far it got.",
+            "write three.txt",
+            "Interrupted. gcode does not know how far it got.",
+        ]
+        assert tui.color_behind("$ echo one") == "green"
+        assert tui.color_behind("$ echo $$") == "red"
+        await tui.send("Go on")
+        await tui.wait_for("I'll look")
+        await tui.press("escape")
+        await tui.wait_for("Stopped.")
+        await tui.wait_for_end()
+        picture = tui.picture
+    never_sent.set()
+
+    # Now the conversation goes on below the boxes
+    async with open_tui(go_on=True) as tui:
+        await tui.wait_until(
+            lambda: tui.picture == picture, "Something looks different"
+        )
 
 
 async def test_ctrl_o_opens_and_closes_old_boxes(
