@@ -2,9 +2,11 @@
 
 import asyncio
 import os
+import sys
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
+from types import ModuleType
 
 import pytest
 from conftest import Gcode, provider, read_session, session_path
@@ -12,6 +14,7 @@ from fake_server import FakeServer
 from faux import Faux
 from tui import Tui, run_tui
 
+from gcode.ai.api import anthropic_messages
 from gcode.ai.types import (
     AssistantMessage,
     AssistantMessageEvent,
@@ -78,6 +81,33 @@ async def test_two_runs_in_a_row(open_tui: OpenTui, gcode: Gcode, server: FakeSe
     ]
     runs = [line for line in read_session(gcode) if line["type"] == "run_start"]
     assert [run["mode"] for run in runs] == ["interactive", "interactive"]
+
+
+async def test_the_screen_goes_on_while_the_library_loads(
+    open_tui: OpenTui, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+):
+    """The first message loads the anthropic library. That takes most of a second."""
+    loaded = threading.Event()
+
+    class SlowModule(ModuleType):
+        def __getattr__(self, name: str) -> object:
+            if name != "stream_anthropic_messages":
+                raise AttributeError(name)
+            assert loaded.wait(5), "gcode did nothing else while it was loading"
+            return anthropic_messages.stream_anthropic_messages
+
+    name = anthropic_messages.__name__
+    monkeypatch.setitem(sys.modules, name, SlowModule(name))
+    server.say("Hi!")
+
+    async with open_tui() as tui:
+        await tui.send("Hello")
+        await tui.wait_for("> Hello")
+        await tui.wait_for("Working...")
+        await tui.type("Next")
+        await tui.wait_for("Next")
+        loaded.set()
+        await tui.wait_for("Hi!")
 
 
 async def test_text_appears_while_it_arrives(open_tui: OpenTui, server: FakeServer):
