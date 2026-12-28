@@ -16,16 +16,11 @@ from conftest import (
     read_session,
     session_path,
     wait_for_text,
+    write_lines,
 )
 from fake_server import FakeServer
 
 VERSION_1 = Path(__file__).parent / "sessions" / "version-1.jsonl"
-
-
-def write_session(path: Path, lines: list[dict[str, Any]]) -> None:
-    """Replace a Session with these lines."""
-    text = "".join(json.dumps(line) + "\n" for line in lines)
-    path.write_text(text, encoding="utf-8")
 
 
 def assert_refused(result: subprocess.CompletedProcess[str], reason: str) -> None:
@@ -259,7 +254,7 @@ def test_goes_on_from_the_last_line(gcode: Gcode, server: FakeServer):
     for line in lines:
         line["color"] = "blue"
         line.get("message", {})["color"] = "blue"
-    write_session(session_path(gcode), lines)
+    write_lines(session_path(gcode), lines)
 
     server.say("Hello again")
     result = gcode.run("--continue", "Go on")
@@ -284,15 +279,17 @@ def test_refuses_a_session_that_it_cannot_go_on_with(gcode: Gcode, server: FakeS
         # Reading alone does not change the file
         assert (path.read_bytes(), path.stat().st_mtime_ns) == before
 
-    write_session(path, [lines[0] | {"version": 2}, *lines[1:]])
+    # Only these two names have to stay as they are
+    newer = {"version": 2, "cwd": str(gcode.project)}
+    write_lines(path, [newer, *[{"new": "shape"}] * 3])
     refuse("newer gcode")
 
     # Without the message, for example after a change by hand
     broken = {name: value for name, value in lines[3].items() if name != "message"}
-    write_session(path, [*lines[:3], broken, *lines[4:]])
+    write_lines(path, [*lines[:3], broken, *lines[4:]])
     refuse(f"line 4 of {path}")
 
-    write_session(path, lines)
+    write_lines(path, lines)
     gcode.write_models({"fake": provider(server, "other")})
     refuse("fake/model")
 

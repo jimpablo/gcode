@@ -244,25 +244,30 @@ def find_sessions(cwd: Path) -> Iterator[SessionInfo]:
     paths = list(_session_folder(cwd).glob("*.jsonl"))
     paths.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
     for path in paths:
-        try:
-            info = _read_start(path, cwd)
-        except OSError as error:
-            raise SessionError(f"Cannot read {path}: {error.strerror}") from error
+        info = _read_start(path, cwd)
         if info:
             yield info
 
 
 def _read_start(path: Path, cwd: Path) -> SessionInfo | None:
-    """Read a file up to its first message. Return None if it is no Session of `cwd`."""
+    """Read a file up to its first message.
+
+    Return None if it belongs to another folder, or has no message. When gcode is killed,
+    or the disk is full, right at the start, there is a file without one.
+    """
+    written_at = datetime.fromtimestamp(path.stat().st_mtime)
     with path.open("rb") as file:
         try:
-            header = SessionHeader.model_validate_json(file.readline())
+            header = json.loads(file.readline())
         except ValueError:
-            # Cut off, because gcode was killed right at the start
+            # Cut off
             return None
         # Another folder can have the same name here, see _session_folder
-        if header.cwd != str(cwd):
+        if header["cwd"] != str(cwd):
             return None
+        if header["version"] > FORMAT_VERSION:
+            # Its other lines can look different. SessionManager.open says no to it.
+            return SessionInfo(path, written_at, "(saved by a newer gcode)")
         for line in file:
             try:
                 fields = json.loads(line)
@@ -270,9 +275,8 @@ def _read_start(path: Path, cwd: Path) -> SessionInfo | None:
                 # Cut off
                 continue
             if fields.get("type") == "message":
-                # Not checked any further, because a newer gcode may have written it
+                # SessionManager.open checks whether the message is complete
                 text = str(fields.get("message", {}).get("content", ""))
-                written_at = datetime.fromtimestamp(path.stat().st_mtime)
                 return SessionInfo(path, written_at, text)
     return None
 
@@ -283,11 +287,8 @@ def _read_entries(path: Path) -> list[SessionEntry]:
     The way goes from the last line back to the first, by `parent_id`. So a later gcode
     can return to an earlier line and go on from there, and this one still gets it right.
     """
-    try:
-        lines = path.read_bytes().splitlines()
-    except OSError as error:
-        raise SessionError(f"Cannot read {path}: {error.strerror}") from error
-    if SessionHeader.model_validate_json(lines[0]).version > FORMAT_VERSION:
+    lines = path.read_bytes().splitlines()
+    if json.loads(lines[0])["version"] > FORMAT_VERSION:
         raise SessionError(f"A newer gcode saved the Session in {path}")
 
     entries: dict[str, SessionEntry] = {}
@@ -308,9 +309,7 @@ def _read_entries(path: Path) -> list[SessionEntry]:
     way_back = []
     next_id: str | None = next(reversed(entries))
     while next_id is not None:
-        entry = entries.get(next_id)
-        if entry is None:
-            raise SessionError(f"Cannot read {path}: a line is missing")
+        entry = entries[next_id]
         way_back.append(entry)
         next_id = entry.parent_id
     return way_back[::-1]

@@ -238,7 +238,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._change_session(SessionManager(self._cwd, "interactive"))
 
     def _change_session(self, manager: SessionManager) -> None:
-        """Leave the current conversation for this one, and keep the Model."""
+        """Leave the current conversation for the one in `manager`. Keep the Model."""
         # Only the old AgentSession has them, and the screen may be behind
         self._take_back_steering_messages()
         self._open_session(AgentSession(self._session.model, self._cwd, manager))
@@ -254,7 +254,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
     def _open_session_list(self) -> None:
         try:
             sessions = list(find_sessions(self._cwd))
-        except SessionError as error:
+        except OSError as error:
             self._show_error(str(error))
             return
         if not sessions:
@@ -268,7 +268,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
     def _resume(self, path: Path) -> None:
         try:
             manager = SessionManager.open(path, self._cwd, "interactive")
-        except SessionError as error:
+        except (SessionError, OSError) as error:
             self._show_error(str(error))
             return
         self._change_session(manager)
@@ -287,9 +287,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
         name = self._session.model.name
         # models.json may have changed since gcode started
         current = names.index(name) if name in names else 0
-        choices = [clean_line(name) for name in names]
         self.query_one(Picker).open(
-            choices, current, lambda index: self._change_model(names[index])
+            names, current, lambda index: self._change_model(names[index])
         )
 
     def _change_model(self, name: str) -> None:

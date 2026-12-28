@@ -14,9 +14,6 @@ from conftest import (
 )
 from fake_server import FakeServer
 
-from gcode.ai.types import Message
-from gcode.coding_agent.interactive.conversation import Conversation
-
 
 async def test_quit_leaves_gcode(open_tui: OpenTui, server: FakeServer):
     async with open_tui() as tui:
@@ -119,21 +116,12 @@ async def test_new_reads_the_context_files_again(
 
 
 async def test_new_loses_no_waiting_message(
-    open_tui: OpenTui, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+    open_tui: OpenTui, server: FakeServer, draw_replies: asyncio.Event
 ):
     """The Run has ended, but the screen is slow and has not drawn the end yet."""
     never_sent = threading.Event()
     server.say("Hel", never_sent)
     server.say("With tabs now.")
-    go_on = asyncio.Event()
-    add_message = Conversation.add_message
-
-    async def add_slowly(self: Conversation, message: Message) -> None:
-        if message.role == "assistant":
-            await go_on.wait()
-        await add_message(self, message)
-
-    monkeypatch.setattr(Conversation, "add_message", add_slowly)
 
     async with open_tui() as tui:
         await tui.send("Go")
@@ -143,7 +131,7 @@ async def test_new_loses_no_waiting_message(
         await tui.press("escape")
         await tui.wait_for_end()
         await tui.send("/new")
-        go_on.set()
+        draw_replies.set()
         await tui.wait_until(lambda: tui.talk == [], "The screen is not empty")
         # It is back in the input
         await tui.press("enter")
@@ -255,6 +243,19 @@ async def test_typing_leaves_the_list_of_models(
         await tui.wait_for("Hello.")
 
     assert server.requests[0].body["model"] == "first"
+
+
+@pytest.mark.parametrize("key", ["shift+enter", "ctrl+j"])
+async def test_new_line_leaves_the_list_of_models(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer, key: str
+):
+    gcode.write_models({"fake": provider(server, "first", "second")})
+
+    async with open_tui() as tui:
+        await tui.send("/model")
+        await tui.wait_for("fake/second")
+        await tui.press(key)
+        assert "fake/second" not in tui.screen
 
 
 async def test_model_that_cannot_be_used_is_an_error(

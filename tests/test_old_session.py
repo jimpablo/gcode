@@ -3,12 +3,8 @@
 import asyncio
 import threading
 
-import pytest
 from conftest import Gcode, OpenTui, kill_while_a_command_runs
 from fake_server import FakeServer
-
-from gcode.ai.types import Message
-from gcode.coding_agent.interactive.conversation import Conversation
 
 
 async def test_old_session_looks_as_it_did_when_it_happened(
@@ -109,24 +105,16 @@ async def test_message_that_comes_before_all_is_drawn_is_drawn_once(
     open_tui: OpenTui,
     gcode: Gcode,
     server: FakeServer,
-    monkeypatch: pytest.MonkeyPatch,
+    draw_replies: asyncio.Event,
 ):
     server.say("Hello.")
     gcode.run("Say hi")
     server.say("Bye.")
-    go_on = asyncio.Event()
-    add_message = Conversation.add_message
-
-    async def add_slowly(self: Conversation, message: Message) -> None:
-        await go_on.wait()
-        await add_message(self, message)
-
-    monkeypatch.setattr(Conversation, "add_message", add_slowly)
 
     async with open_tui(go_on=True) as tui:
         await tui.send("Say bye")
         await tui.wait_until(lambda: len(server.requests) == 2, "Nothing was sent")
         await tui.wait_for_end()
-        go_on.set()
+        draw_replies.set()
         await tui.wait_for("Bye.")
         assert tui.talk == ["> Say hi", "Hello.", "> Say bye", "Bye."]

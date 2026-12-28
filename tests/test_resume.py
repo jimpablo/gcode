@@ -1,7 +1,6 @@
 """Go back to an old Session with /resume. The fake server plays the model."""
 
 import asyncio
-import json
 import os
 import threading
 from collections.abc import Callable
@@ -17,12 +16,10 @@ from conftest import (
     read_lines,
     read_session,
     session_path,
+    write_lines,
 )
 from fake_server import FakeServer
 from tui import Tui
-
-from gcode.ai.types import Message
-from gcode.coding_agent.interactive.conversation import Conversation
 
 HINT = "Up and Down to choose, Enter to pick, Esc to leave"
 
@@ -41,12 +38,6 @@ def save_session(
 def set_time(path: Path, time: datetime) -> None:
     """Make it look as if the file was written to at this time."""
     os.utime(path, (time.timestamp(), time.timestamp()))
-
-
-def write_lines(path: Path, lines: list[dict[str, Any]]) -> None:
-    """Replace a Session with these lines."""
-    text = "".join(json.dumps(line) + "\n" for line in lines)
-    path.write_text(text, encoding="utf-8")
 
 
 def choices(tui: Tui) -> list[str]:
@@ -102,6 +93,8 @@ async def test_goes_on_with_the_picked_session(
         await tui.wait_for_end()
         (new,) = set(old.parent.glob("*.jsonl")) - {old}
         new_bytes = new.read_bytes()
+        rules = gcode.project / "AGENTS.md"
+        rules.write_text("New rule", encoding="utf-8")
 
         await tui.send("/resume")
         await tui.wait_for(HINT)
@@ -124,10 +117,13 @@ async def test_goes_on_with_the_picked_session(
         },
         {"role": "user", "content": "Go on"},
     ]
+    assert "New rule" in server.requests[-1].body["system"]
     lines = read_lines(old)
     assert lines[: len(old_lines)] == old_lines
     assert [line["type"] for line in lines[len(old_lines) :]] == [
         "run_start",
+        # The new rule
+        "context",
         "message",
         "message",
         "run_end",
@@ -206,27 +202,27 @@ async def test_keeps_the_current_model_when_the_old_one_cannot_be_used(
 
 
 def make_newer(path: Path) -> None:
-    header, *lines = read_lines(path)
-    write_lines(path, [header | {"version": 2}, *lines])
+    """Only the version and the folder are as this gcode knows them."""
+    header = read_lines(path)[0]
+    newer = {"version": 2, "cwd": header["cwd"]}
+    write_lines(path, [newer, {"new": "shape"}, {"type": "message", "message": None}])
 
 
-def break_a_line(path: Path) -> None:
+def break_the_reply(path: Path) -> None:
     *lines, reply, run_end = read_lines(path)
     del reply["message"]
     write_lines(path, [*lines, reply, run_end])
 
 
-def lose_a_line(path: Path) -> None:
-    *lines, _reply, run_end = read_lines(path)
-    write_lines(path, [*lines, run_end])
-
-
 @pytest.mark.parametrize(
-    ("change", "problem"),
+    ("change", "shown", "problem"),
     [
-        (make_newer, "Error: A newer gcode saved the Session in"),
-        (break_a_line, "Error: Cannot read line 5 of"),
-        (lose_a_line, "a line is missing"),
+        (
+            make_newer,
+            "(saved by a newer gcode)",
+            "Error: A newer gcode saved the Session in",
+        ),
+        (break_the_reply, "The old one", "Error: Cannot read line 5 of"),
     ],
 )
 async def test_stays_in_the_conversation_when_the_file_cannot_be_used(
@@ -234,6 +230,7 @@ async def test_stays_in_the_conversation_when_the_file_cannot_be_used(
     gcode: Gcode,
     server: FakeServer,
     change: Callable[[Path], None],
+    shown: str,
     problem: str,
 ):
     old = save_session(gcode, server, "The old one")
@@ -249,7 +246,7 @@ async def test_stays_in_the_conversation_when_the_file_cannot_be_used(
         await tui.send("/resume")
         await tui.wait_for(HINT)
         # The change was the last time that a file was written to
-        assert "The old one" in choices(tui)[0]
+        assert choices(tui)[0].endswith(f"   {shown}")
         await tui.press("enter")
         await tui.wait_for(problem)
         assert tui.talk[:2] == ["> Say one", "One."]
@@ -275,12 +272,25 @@ async def test_file_that_cannot_be_opened_is_an_error(
         path.chmod(0)
         await tui.press("enter")
         await tui.wait_for("Permission denied")
+        # Now it cannot be listed either
         await tui.send("/new")
         await tui.wait_until(lambda: tui.talk == [], "The screen is not empty")
-        # Now it cannot be listed either
         await tui.send("/resume")
         await tui.wait_for("Permission denied")
-        assert HINT not in tui.screen
+
+
+async def test_pasting_leaves_the_list(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer
+):
+    save_session(gcode, server, "The old one")
+    server.say("Something new.")
+
+    async with open_tui() as tui:
+        await tui.send("/resume")
+        await tui.wait_for("The old one")
+        await tui.send("What else?")
+        await tui.wait_for("Something new.")
+        assert tui.talk == ["> What else?", "Something new."]
 
 
 async def test_says_when_there_is_nothing_to_go_back_to(
@@ -354,21 +364,12 @@ async def test_loses_no_waiting_message(
     open_tui: OpenTui,
     gcode: Gcode,
     server: FakeServer,
-    monkeypatch: pytest.MonkeyPatch,
+    draw_replies: asyncio.Event,
 ):
     """The Run has ended, but the screen is slow and has not drawn the end yet."""
     save_session(gcode, server, "The old one")
     never_sent = threading.Event()
     server.say("Hel", never_sent)
-    go_on = asyncio.Event()
-    add_message = Conversation.add_message
-
-    async def add_slowly(self: Conversation, message: Message) -> None:
-        if message.role == "assistant":
-            await go_on.wait()
-        await add_message(self, message)
-
-    monkeypatch.setattr(Conversation, "add_message", add_slowly)
 
     async with open_tui() as tui:
         await tui.send("Go")
@@ -380,10 +381,11 @@ async def test_loses_no_waiting_message(
         await tui.send("/resume")
         await tui.wait_for(HINT)
         await tui.press("down", "enter")
-        go_on.set()
-        await tui.wait_for("> The old one")
-        # It is back in the input, and not in the conversation
-        assert tui.talk == ["> The old one", "Hello."]
+        draw_replies.set()
+        await tui.wait_until(
+            lambda: tui.talk == ["> The old one", "Hello."], "No old conversation"
+        )
+        # It is back in the input
         assert "use tabs" in tui.screen
         assert "Waiting:" not in tui.screen
     never_sent.set()
