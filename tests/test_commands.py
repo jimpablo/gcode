@@ -290,3 +290,4 @@ async def test_broken_models_file_is_an_error(
         await tui.wait_for("Error: Cannot use")
         await tui.send("Hi")
         await tui.wait_for("Hello.")
+# Only to see how long CI takes

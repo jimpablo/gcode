@@ -471,3 +471,4 @@ def test_goes_on_with_a_file_of_version_1(gcode: Gcode, server: FakeServer):
         {"role": "user", "content": "Change Hi to Hello"},
         {"role": "user", "content": "Try again"},
     ]
+# Only to see how long CI takes
