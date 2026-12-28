@@ -83,6 +83,33 @@ async def test_long_line_takes_no_more_room_than_five_short_ones(
         assert words == [f"word{n:03}" for n in range(201 - len(words), 201)]
 
 
+async def test_note_about_the_full_output_takes_no_room(
+    open_tui: OpenTui, server: FakeServer
+):
+    """The tool tells the model where all of the output is. That can take many rows."""
+    command = "seq 1 5000; echo FAILED test_add; exit 1"
+    server.call_tools(("bash", {"command": command}))
+    server.say("Done.")
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("Done.")
+        await tui.wait_for_end()
+
+        # The model got 2000 lines, a note and the exit code, with an empty line before
+        # each of the two. The last 5 without the note are shown.
+        assert tui.talk[1:-2] == [
+            f"$ {command}",
+            "... 1999 more lines, Ctrl+O",
+            "4999",
+            "5000",
+            "FAILED test_add",
+            "Command exited with code 1",
+        ]
+        await tui.press("ctrl+o")
+        await tui.wait_for("[Showing lines 3002-5001 of 5001. Full output:")
+
+
 async def test_file_that_was_read_shows_only_its_path(
     open_tui: OpenTui, gcode: Gcode, server: FakeServer
 ):
@@ -367,16 +394,13 @@ async def test_ctrl_o_keeps_the_place_of_a_reader(
         await tui.scroll_up()
         await tui.scroll_up()
         await tui.wait_until(lambda: "Done." not in tui.screen, "The end is visible")
-        row, title = next((r, t) for r, t in enumerate(tui.lines) if "$ seq" in t)
-        for hint in (0, 1):
-            await tui.press("ctrl+o")
-            await tui.wait_until(
-                lambda hint=hint: ("more lines" in tui.screen) == bool(hint),
-                "Ctrl+O does nothing",
-            )
-            await tui.wait_until(
-                lambda: tui.lines[row][:40] == title[:40], f"{title!r} has moved"
-            )
+        title = next(line for line in tui.talk if line.startswith("$ seq"))
+        await tui.press("ctrl+o")
+        await tui.wait_until(lambda: "more lines" not in tui.screen, "Not open")
+        await tui.wait_for(title)
+        await tui.press("ctrl+o")
+        await tui.wait_for("more lines")
+        await tui.wait_for(title)
 
 
 async def test_text_in_a_box_can_be_copied(open_tui: OpenTui, server: FakeServer):
@@ -390,6 +414,23 @@ async def test_text_in_a_box_can_be_copied(open_tui: OpenTui, server: FakeServer
         await tui.select("exited with code")
         await tui.press("ctrl+c")
         assert tui.clipboard == "exited with code"
+
+
+async def test_copied_line_has_no_breaks_that_were_not_there(
+    open_tui: OpenTui, server: FakeServer
+):
+    command = "seq 1 9; echo $(seq -f 'word%03g' 1 20)"
+    server.call_tools(("bash", {"command": command}))
+    server.say("Done.")
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("Done.")
+        await tui.wait_for_end()
+        assert "more lines" in tui.screen
+        await tui.select("word010", to="word014")
+        await tui.press("ctrl+c")
+        assert tui.clipboard == "word010 word011 word012 word013 word014"
 
 
 async def test_closing_a_long_box_does_not_lose_it(

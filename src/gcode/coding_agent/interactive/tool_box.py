@@ -1,6 +1,7 @@
 """The colored box of one Tool Call: what the tool does, and what came out of it."""
 
 import contextlib
+import re
 from collections.abc import Sequence
 
 from pydantic import ValidationError
@@ -12,11 +13,13 @@ from textual.widget import Widget
 from gcode.ai.stopwatch import Stopwatch
 from gcode.ai.types import ToolCall, ToolResultMessage
 from gcode.coding_agent.interactive.clean_text import clean_text
-from gcode.coding_agent.types import ToolDefinition, ToolView, ViewText
+from gcode.coding_agent.types import ToolDefinition, ToolView
 
 DIM = "#aaaaaa"
-# What stands before a line, and its color
-SIGNS = {None: ("", DIM), "added": ("+ ", "#8fce8f"), "removed": ("- ", "#ff8787")}
+RED = "#ff8787"
+GREEN = "#8fce8f"
+# The color of a line, and what stands before it
+LOOKS = {None: (DIM, ""), "added": (GREEN, "+ "), "removed": (RED, "- ")}
 
 
 class ToolBox(Widget):
@@ -30,7 +33,12 @@ class ToolBox(Widget):
         self._stopwatch: Stopwatch | None = None
         self._timer: Timer | None = None
         self._took_ms: int | None = None
-        self._lines = _to_lines(self._view.body or [])
+        # All that an open box shows below the title
+        self._lines: list[Content] = []
+        for part in self._view.body or []:
+            self._lines += _split(part.text, *LOOKS[part.change])
+        # The ones of them that a closed box may show
+        self._main_lines = self._lines
 
     def start(self) -> None:
         """The tool runs now. Show for how long, if it wants that."""
@@ -46,11 +54,17 @@ class ToolBox(Widget):
         self._stopwatch = None
         if self._view.shows_time:
             self._took_ms = result.duration_ms
+        view = self._view
         if result.is_error:
-            # The error always looks the same, and the title stays
-            self._view = ToolView(name=self._view.name, subject=self._view.subject)
-        if self._view.body is None:
-            self._lines = _to_lines([ViewText(text=result.content)])
+            # The error takes the place of the body, and looks the same for every tool
+            self._view = view = ToolView(
+                name=view.name, subject=view.subject, details=view.details
+            )
+        if view.body is None:
+            color = RED if result.is_error else DIM
+            self._lines = _split(result.content, color)
+            main_text = re.sub(view.details, "", result.content)
+            self._main_lines = _split(main_text, color)
         self.set_class(result.is_error, "failed")
         self.set_class(not result.is_error, "worked")
         self.refresh(layout=True)
@@ -73,23 +87,27 @@ class ToolBox(Widget):
             " ",
             (clean_text(view.subject), "bold ansi_cyan"),
         )
-        body, hidden = self._lines, 0
-        if not self._is_open:
-            body, hidden = _cut(self._lines, width, view)
+        body, complete = self._lines, len(self._lines)
+        if not self._is_open and view.max_rows is not None:
+            from_end = view.keep == "end"
+            body, complete = _cut(self._main_lines, width, view.max_rows, from_end)
+        hidden = len(self._lines) - complete
         # When nothing is shown at all, the title alone says enough
         if body and hidden:
             word = "line" if hidden == 1 else "lines"
             hint = Content.styled(f"... {hidden} more {word}, Ctrl+O", DIM)
             body = [*body, hint] if view.keep == "start" else [hint, *body]
         rows = [title, *body]
-        time = ""
-        if self._stopwatch:
-            time = f"Running for {self._stopwatch.elapsed_ms() // 1000}s"
-        elif self._took_ms is not None:
-            time = f"Took {self._took_ms / 1000:.1f}s"
-        if time:
+        if time := self._describe_time():
             rows.append(Content.styled(time, f"italic {DIM}"))
         return Content("\n").join(rows)
+
+    def _describe_time(self) -> str:
+        if self._stopwatch:
+            return f"Running for {self._stopwatch.elapsed_ms() // 1000}s"
+        if self._took_ms is not None:
+            return f"Took {self._took_ms / 1000:.1f}s"
+        return ""
 
 
 def _describe(call: ToolCall, tools: Sequence[ToolDefinition]) -> ToolView:
@@ -102,30 +120,29 @@ def _describe(call: ToolCall, tools: Sequence[ToolDefinition]) -> ToolView:
     return ToolView(name=call.name)
 
 
-def _to_lines(body: list[ViewText]) -> list[Content]:
-    lines: list[Content] = []
-    for part in body:
-        text = clean_text(part.text).rstrip("\n")
-        sign, style = SIGNS[part.change]
-        if sign or text:
-            lines += [Content.styled(sign + line, style) for line in text.split("\n")]
-    return lines
+def _split(text: str, color: str, sign: str = "") -> list[Content]:
+    """Turn text from outside into lines that are safe to draw."""
+    text = clean_text(text).rstrip("\n")
+    if not text and not sign:
+        return []
+    return [Content.styled(sign + line, color) for line in text.split("\n")]
 
 
-def _cut(lines: list[Content], width: int, view: ToolView) -> tuple[list[Content], int]:
-    """Return the rows that fit in, and how many lines are not complete in them.
+def _cut(
+    lines: list[Content], width: int, max_rows: int, from_end: bool
+) -> tuple[list[Content], int]:
+    """Return the lines that fit in, and how many of them are complete.
 
-    A line that is wider than the box takes several rows.
+    A line that is wider than the box takes several rows. So one line may be cut.
     """
-    if view.max_rows is None:
-        return lines, 0
     # To keep the end, do everything from the end
-    step = -1 if view.keep == "end" else 1
+    step = -1 if from_end else 1
     shown: list[Content] = []
-    for index, line in enumerate(lines[::step]):
-        rows = line.wrap(width)[::step]
-        room = view.max_rows - len(shown)
-        shown += rows[:room]
+    room = max_rows
+    for line in lines[::step]:
+        rows = line.wrap(width)
         if len(rows) > room:
-            return shown[::step], len(lines) - index
-    return shown[::step], 0
+            return [*shown, *rows[::step][:room]][::step], len(shown)
+        shown.append(line)
+        room -= len(rows)
+    return shown[::step], len(shown)

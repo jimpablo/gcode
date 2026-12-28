@@ -25,8 +25,10 @@ class ToolView(BaseModel):
     name: str
     # What the tool works on, such as a command or a path
     subject: str = ""
-    # None stands for the output of the tool
+    # None stands for the Tool Result
     body: list[ViewText] | None = None
+    # A part of the Tool Result that only an open box shows, as a regular expression
+    details: str = ""
     # How many rows of the body a closed box shows, and from which end. None is for all.
     max_rows: int | None = 5
     keep: Literal["start", "end"] = "end"

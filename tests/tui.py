@@ -68,13 +68,19 @@ class Tui:
         """What gcode has copied last."""
         return self._app.clipboard
 
-    async def select(self, text: str) -> None:
-        """Select a text on the screen with the mouse."""
-        (row,) = [row for row, line in enumerate(self.lines) if text in line]
-        column = self.lines[row].index(text)
+    async def select(self, text: str, to: str = "") -> None:
+        """Select a text on the screen with the mouse, or all from there `to` another."""
+        column, row = self._find(text)
         await self._pilot.mouse_down(offset=(column, row))
-        await self._pilot.hover(offset=(column + len(text) - 1, row))
-        await self._pilot.mouse_up(offset=(column + len(text) - 1, row))
+        end = to or text
+        column, row = self._find(end)
+        await self._pilot.hover(offset=(column + len(end) - 1, row))
+        await self._pilot.mouse_up(offset=(column + len(end) - 1, row))
+
+    def _find(self, text: str) -> tuple[int, int]:
+        """Return the column and the row of a text that is on the screen once."""
+        (row,) = [row for row, line in enumerate(self.lines) if text in line]
+        return self.lines[row].index(text), row
 
     async def scroll_up(self) -> None:
         """Turn the mouse wheel over the conversation."""

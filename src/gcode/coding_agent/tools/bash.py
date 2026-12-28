@@ -13,7 +13,7 @@ from typing import IO
 from pydantic import BaseModel, Field
 
 from gcode.agent.types import ToolUpdateCallback
-from gcode.coding_agent.tools.command_output import CommandOutput
+from gcode.coding_agent.tools.command_output import FULL_OUTPUT_NOTE, CommandOutput
 from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
 from gcode.coding_agent.types import ToolDefinition, ToolView
 
@@ -50,7 +50,12 @@ def create_bash_tool(
         return text
 
     def view(arguments: BashArguments) -> ToolView:
-        return ToolView(name="$", subject=arguments.command, shows_time=True)
+        return ToolView(
+            name="$",
+            subject=arguments.command,
+            details=FULL_OUTPUT_NOTE,
+            shows_time=True,
+        )
 
     return ToolDefinition(
         name="bash",

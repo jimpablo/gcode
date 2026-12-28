@@ -78,24 +78,12 @@ class Conversation(VerticalScroll, can_focus=False):
             # The user is at the end, and the anchor keeps it that way
             return
         top = self.scroll_offset.y
-        # Find the first one whose title is on the screen, or a long one that fills it
-        first, first_row = self.children[0], 0
-        for child in self.children:
-            row = child.virtual_region.y - top
-            if row >= self.size.height:
-                break
-            first, first_row = child, row
-            # The title is in the second row
-            if row >= -1:
-                break
-
-        def scroll_back() -> None:
-            start, height = first.virtual_region.y, first.virtual_region.height
-            # When the long one is too short now for the old place, show its start
-            y = start - first_row if -first_row < height else start
-            self.scroll_to(y=y, animate=False, release_anchor=False)
-
-        self.call_after_refresh(scroll_back)
+        first = next(c for c in self.children if c.virtual_region.bottom > top)
+        self.call_after_refresh(
+            lambda: self.scroll_to(
+                y=first.virtual_region.y, animate=False, release_anchor=False
+            )
+        )
 
     async def _add_reply(self, reply: AssistantMessage) -> None:
         for part in reply.content:

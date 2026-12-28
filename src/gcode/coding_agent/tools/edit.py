@@ -80,14 +80,12 @@ def _changed_lines(edit: Edit) -> list[ViewText]:
     old = edit.old_text.replace("\r\n", "\n").split("\n")
     new = edit.new_text.replace("\r\n", "\n").split("\n")
     changes: list[ViewText] = []
-    for kind, start, end, new_start, new_end in SequenceMatcher(
-        None, old, new
-    ).get_opcodes():
+    steps = SequenceMatcher(None, old, new).get_opcodes()
+    for kind, old_start, old_end, new_start, new_end in steps:
         if kind != "equal":
-            changes += [ViewText(text=t, change="removed") for t in old[start:end]]
-            changes += [
-                ViewText(text=t, change="added") for t in new[new_start:new_end]
-            ]
+            removed, added = old[old_start:old_end], new[new_start:new_end]
+            changes += [ViewText(text=line, change="removed") for line in removed]
+            changes += [ViewText(text=line, change="added") for line in added]
     return changes
 
 

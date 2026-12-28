@@ -9,6 +9,9 @@ from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
 
 MAX_BYTES = MAX_KB * 1024
 
+# Finds the note that read_end() adds when there is more. It is one line.
+FULL_OUTPUT_NOTE = r"\n\n\[Showing .* Full output: .*\]"
+
 
 class CommandOutput:
     """Writes the output to a file, because it can be too big for the memory.

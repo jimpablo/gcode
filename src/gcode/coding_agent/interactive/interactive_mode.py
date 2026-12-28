@@ -74,7 +74,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         session.subscribe(self._events.put_nowait)
         # Nobody else keeps the task, and Python may throw away one that nobody keeps
         self._run_task: asyncio.Task[None] | None = None
-        # What gcode is doing, and since when. The event stands for the wait before a Retry.
+        # What gcode is doing, and since when. AutoRetryStartEvent is the wait for a Retry.
         self._activity: str | AutoRetryStartEvent = WAITING
         self._activity_time = Stopwatch()
         # What has arrived so far of the text that the model is writing
