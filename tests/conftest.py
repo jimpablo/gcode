@@ -24,7 +24,8 @@ from gcode.coding_agent.session_manager import SessionManager
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
 
-OpenTui = Callable[[], AbstractAsyncContextManager[Tui]]
+# With go_on=True, it goes on with the last Session, like gcode --continue
+OpenTui = Callable[..., AbstractAsyncContextManager[Tui]]
 
 # A shell turns Ctrl+C off for a job in the background, and gcode would inherit that
 # from the tests. So turn it on again.
@@ -181,9 +182,11 @@ def open_tui(
         monkeypatch.setenv(name, value)
     gcode.write_models({"fake": provider(server, "model")})
 
-    def open_it() -> AbstractAsyncContextManager[Tui]:
-        manager = SessionManager(gcode.project, "interactive")
-        session = AgentSession(select_model(), gcode.project, manager)
+    def open_it(go_on: bool = False) -> AbstractAsyncContextManager[Tui]:
+        start = SessionManager.continue_last if go_on else SessionManager
+        manager = start(gcode.project, "interactive")
+        model = select_model(manager.last_model)
+        session = AgentSession(model, gcode.project, manager)
         return run_tui(InteractiveMode(session, gcode.project))
 
     return open_it

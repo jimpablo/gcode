@@ -69,6 +69,17 @@ class ToolBox(Widget):
         self.set_class(not result.is_error, "worked")
         self.refresh(layout=True)
 
+    def interrupt(self) -> None:
+        """Say that no Tool Result will come, for example because gcode was killed."""
+        self.finish(
+            ToolResultMessage(
+                tool_call_id=self.call_id,
+                tool_name=self._view.name,
+                content="Interrupted. It may have partly run.",
+                is_error=True,
+            )
+        )
+
     def set_open(self, is_open: bool) -> None:
         """Show all of the text, or only a part."""
         self._is_open = is_open

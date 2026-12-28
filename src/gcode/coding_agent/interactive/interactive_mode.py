@@ -17,6 +17,7 @@ from textual.widgets import Static
 
 from gcode.agent.types import AgentEvent, AutoRetryStartEvent
 from gcode.ai.stopwatch import Stopwatch
+from gcode.ai.types import Message
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.interactive.clean_text import clean_line, clean_text
 from gcode.coding_agent.interactive.conversation import Conversation
@@ -94,13 +95,12 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     def __init__(self, session: AgentSession, cwd: Path) -> None:
         super().__init__()
-        self._session = session
         self._cwd = cwd
         # What the screen still has to draw. A text is an error to show to the user, and
-        # an AgentSession is the conversation that takes the place of the old one.
-        self._events: asyncio.Queue[AgentEvent | AgentSession | Exception | str]
+        # a list is a conversation that takes the place of the one on the screen.
+        self._events: asyncio.Queue[AgentEvent | list[Message] | Exception | str]
         self._events = asyncio.Queue()
-        session.subscribe(self._events.put_nowait)
+        self._open_session(session)
         self._commands = {
             "/new": self._start_new_session,
             "/model": self._open_model_list,
@@ -225,11 +225,15 @@ class InteractiveMode(App[None], inherit_bindings=False):
         # Only the old AgentSession has them, and the screen may be behind
         self._take_back_steering_messages()
         manager = SessionManager(self._cwd, "interactive")
-        session = AgentSession(self._session.model, self._cwd, manager)
-        session.subscribe(self._events.put_nowait)
+        self._open_session(AgentSession(self._session.model, self._cwd, manager))
+
+    def _open_session(self, session: AgentSession) -> None:
+        """Go on with this AgentSession, and draw what it holds so far."""
         self._session = session
-        # The queue may still hold the end of the old conversation. This comes after it.
-        self._events.put_nowait(session)
+        session.subscribe(self._events.put_nowait)
+        # The queue may still hold the end of the conversation before. This comes after
+        # it. A copy, or the messages of the next Run could be drawn twice.
+        self._events.put_nowait(list(session.messages))
 
     def _open_model_list(self) -> None:
         try:
@@ -279,10 +283,14 @@ class InteractiveMode(App[None], inherit_bindings=False):
         while True:
             await self._draw(await self._events.get())
 
-    async def _draw(self, event: AgentEvent | AgentSession | Exception | str) -> None:
+    async def _draw(self, event: AgentEvent | list[Message] | Exception | str) -> None:
         conversation = self.query_one(Conversation)
-        if isinstance(event, AgentSession):
+        if isinstance(event, list):
             await conversation.clear()
+            for message in event:
+                await conversation.add_message(message)
+            # gcode may have been killed while a tool was running
+            conversation.interrupt_tools()
             self._show_footer()
             return
         if isinstance(event, SessionError):

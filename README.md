@@ -37,8 +37,9 @@ Start gcode in the directory where you want it to work:
 
 ```sh
 gcode                                              # open a conversation
+gcode --continue                                   # open the last conversation here again
 gcode "Change Hi to Hello in hello.py"             # do one task and print the answer
-gcode --continue "Now run it"                      # go on with the last conversation here
+gcode --continue "Now run it"                      # do one more task in the last conversation here
 gcode --model deepseek/deepseek-flash "Run tests"  # pick a model
 gcode models                                       # list your models
 gcode -h                                           # show all options
@@ -54,6 +55,8 @@ Two commands work while gcode waits for you:
 - `/model` lists the models in `models.json`. The one you pick goes on with the same conversation.
 
 To leave, type `/quit`. While gcode waits for you, `Ctrl+D` or `Ctrl+C` twice does the same. Before it leaves, also when you just close the window, gcode stops the command that is running and saves the conversation.
+
+`gcode --continue` opens the last conversation of this folder again. It looks as it did before, with every box, and you can go on where you stopped.
 
 Every tool that gcode uses gets a box: green when it worked, red when it failed. `Ctrl+O` opens all boxes to show the full text, and closes them again.
 

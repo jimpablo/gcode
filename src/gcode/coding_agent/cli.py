@@ -37,8 +37,6 @@ def main() -> int:
     )
     args = parser.parse_args()
     interactive = args.prompt is None
-    if args.go_on and interactive:
-        parser.error("--continue needs a prompt")
 
     try:
         # Only this one word is a command. "models?" is a prompt like any other.

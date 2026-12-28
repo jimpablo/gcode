@@ -266,6 +266,24 @@ async def test_session_that_cannot_be_written_anymore_is_an_error(
         await tui.wait_for("Now it works.")
 
 
+async def test_tool_that_never_ran_does_not_wait_forever(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer
+):
+    """The Session cannot be written anymore, and that ends the Run between two tools."""
+    lock = f"chmod 400 {gcode.settings}/sessions/*/*.jsonl"
+    server.call_tools(("bash", {"command": lock}), ("bash", {"command": "echo two"}))
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("Error: Cannot save the Session")
+        await tui.wait_for_end()
+        # The error is long
+        while "$ echo two" not in tui.screen:
+            await tui.scroll_up()
+        assert "Interrupted. It may have partly run." in tui.talk
+        assert tui.color_behind("$ echo two") == "red"
+
+
 @pytest.mark.parametrize("key", ["escape", "ctrl+c"])
 async def test_stop_while_the_model_answers(
     open_tui: OpenTui, gcode: Gcode, server: FakeServer, key: str

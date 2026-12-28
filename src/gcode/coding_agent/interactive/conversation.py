@@ -67,6 +67,8 @@ class Conversation(VerticalScroll, can_focus=False):
         """Draw a complete message. It takes the place of the preview."""
         # In a batch, so that the screen never shows both
         with self.app.batch_update():
+            if message.role != "toolResult":
+                self.interrupt_tools()
             match message.role:
                 case "user":
                     await self.mount(_line(f"> {message.content}", "user"))
@@ -83,6 +85,12 @@ class Conversation(VerticalScroll, can_focus=False):
             if self._preview:
                 await self._preview.remove()
                 self._preview = None
+
+    def interrupt_tools(self) -> None:
+        """Give up on the Tool Calls without a Tool Result. None will come anymore."""
+        for box in self._unfinished:
+            box.interrupt()
+        self._unfinished = []
 
     def start_tool(self, call_id: str) -> None:
         self._find_box(call_id).start()

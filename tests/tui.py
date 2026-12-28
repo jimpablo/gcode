@@ -12,6 +12,7 @@ from collections.abc import AsyncGenerator, Callable
 from rich.cells import cell_len
 from textual import events
 from textual.pilot import Pilot
+from textual.strip import Strip
 
 from gcode.coding_agent.interactive.interactive_mode import InteractiveMode
 
@@ -35,11 +36,21 @@ class Tui:
     @property
     def talk(self) -> list[str]:
         """The conversation from top to bottom, without empty lines."""
-        end = next(i for i, line in enumerate(self.lines) if line.startswith("───"))
         # Without the scroll bar on the right
         width = self._app.size.width - 1
-        talk = [line[:width].strip() for line in self.lines[: end - 1]]
+        talk = [line[:width].strip() for line in self.lines[: self._end_of_talk]]
         return [line for line in talk if line]
+
+    @property
+    def _end_of_talk(self) -> int:
+        """The row of the line that says what gcode is doing. The input is below it."""
+        borders = [i for i, line in enumerate(self.lines) if line.startswith("───")]
+        return borders[0] - 1
+
+    @property
+    def picture(self) -> list[Strip]:
+        """The conversation with its colors, to compare it with another one."""
+        return self._app.screen._compositor.render_strips()[: self._end_of_talk]
 
     @property
     def is_all_text(self) -> bool:
