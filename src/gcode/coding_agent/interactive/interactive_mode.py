@@ -174,6 +174,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
             case "ctrl+o":
                 self.query_one(Conversation).open_or_close_boxes()
             case _:
+                # The user goes on typing, so the next Enter is for the input
+                picker.close()
                 return False
         return True
 
@@ -220,6 +222,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._events.put_nowait(text)
 
     def _start_new_session(self) -> None:
+        # Only the old AgentSession has them, and the screen may be behind
+        self._take_back_steering_messages()
         manager = SessionManager(self._cwd, "interactive")
         session = AgentSession(self._session.model, self._cwd, manager)
         session.subscribe(self._events.put_nowait)
@@ -233,9 +237,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
         except ConfigError as error:
             self._show_error(str(error))
             return
-        model = self._session.model
-        name = f"{model.provider}/{model.id}"
-        # models.json may have changed since gcode has started
+        name = self._session.model.name
+        # models.json may have changed since gcode started
         current = names.index(name) if name in names else 0
         self.query_one(Picker).open(
             names, current, lambda index: self._change_model(names[index])
@@ -367,11 +370,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     def _show_footer(self) -> None:
         """Show the folder, the Model, and the tokens of this Session."""
-        model = self._session.model
         tokens = sum(
             message.usage.total
             for message in self._session.messages
             if message.role == "assistant"
         )
-        text = f"{self._cwd.name}   {model.provider}/{model.id}   {tokens:,} tokens"
+        text = f"{self._cwd.name}   {self._session.model.name}   {tokens:,} tokens"
         self.query_one("#footer", Static).update(clean_text(text))

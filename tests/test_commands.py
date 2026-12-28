@@ -1,5 +1,6 @@
 """Type commands such as /quit in the TUI. The fake server plays the model."""
 
+import asyncio
 import threading
 
 import pytest
@@ -12,6 +13,9 @@ from conftest import (
     session_path,
 )
 from fake_server import FakeServer
+
+from gcode.ai.types import Message
+from gcode.coding_agent.interactive.conversation import Conversation
 
 
 async def test_quit_leaves_gcode(open_tui: OpenTui, server: FakeServer):
@@ -114,6 +118,42 @@ async def test_new_reads_the_context_files_again(
     assert "Old rule" not in new
 
 
+async def test_new_loses_no_waiting_message(
+    open_tui: OpenTui, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+):
+    """The Run has ended, but the screen is slow and has not drawn the end yet."""
+    never_sent = threading.Event()
+    server.say("Hel", never_sent)
+    server.say("With tabs now.")
+    go_on = asyncio.Event()
+    add_message = Conversation.add_message
+
+    async def add_slowly(self: Conversation, message: Message) -> None:
+        if message.role == "assistant":
+            await go_on.wait()
+        await add_message(self, message)
+
+    monkeypatch.setattr(Conversation, "add_message", add_slowly)
+
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("Hel")
+        await tui.send("use tabs")
+        await tui.wait_for('Waiting: "use tabs"')
+        await tui.press("escape")
+        await tui.wait_for_end()
+        await tui.send("/new")
+        go_on.set()
+        await tui.wait_until(lambda: tui.talk == [], "The screen is not empty")
+        # It is back in the input
+        await tui.press("enter")
+        await tui.wait_for("With tabs now.")
+    never_sent.set()
+
+    messages = server.requests[-1].body["messages"]
+    assert messages == [{"role": "user", "content": "use tabs"}]
+
+
 @pytest.mark.parametrize("command", ["/new", "/model"])
 async def test_during_a_run_a_command_only_says_to_stop_it_first(
     open_tui: OpenTui, gcode: Gcode, server: FakeServer, command: str
@@ -194,6 +234,24 @@ async def test_list_of_models_closes_without_picking_one(
         )
         await tui.wait_for("project   fake/first   0 tokens")
         await tui.send("Hi")
+        await tui.wait_for("Hello.")
+
+    assert server.requests[0].body["model"] == "first"
+
+
+async def test_typing_leaves_the_list_of_models(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "first", "second")})
+    server.say("Hello.")
+
+    async with open_tui() as tui:
+        await tui.send("/model")
+        await tui.wait_for("fake/second")
+        await tui.press("down")
+        await tui.type("Hi")
+        assert "fake/second" not in tui.screen
+        await tui.press("enter")
         await tui.wait_for("Hello.")
 
     assert server.requests[0].body["model"] == "first"

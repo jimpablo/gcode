@@ -71,9 +71,10 @@ class Conversation(VerticalScroll, can_focus=False):
                 case "user":
                     await self.mount(_line(f"> {message.content}", "user"))
                 case "assistant":
+                    widgets = self._make_widgets(message)
+                    self._unfinished = [w for w in widgets if isinstance(w, ToolBox)]
                     # Not at the end: an error may have come in below the preview
-                    reply = self._make_reply(message)
-                    await self.mount_all(reply, before=self._preview)
+                    await self.mount_all(widgets, before=self._preview)
                 case "toolResult":
                     box = self._find_box(message.tool_call_id)
                     self._unfinished.remove(box)
@@ -108,17 +109,16 @@ class Conversation(VerticalScroll, can_focus=False):
             )
         )
 
-    def _make_reply(self, reply: AssistantMessage) -> list[Widget]:
+    def _make_widgets(self, reply: AssistantMessage) -> list[Widget]:
         widgets: list[Widget] = [
             _markdown(clean_text(part.text))
             for part in reply.content
             if part.type == "text"
         ]
-        self._unfinished = [
+        widgets += [
             ToolBox(call, self._tools, self._boxes_are_open)
             for call in reply.tool_calls
         ]
-        widgets += self._unfinished
         if reply.stop_reason == "aborted":
             widgets.append(_line("Stopped.", "note"))
         elif reply.failed:
