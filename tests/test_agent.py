@@ -1004,7 +1004,7 @@ def test_message_sent_right_at_agent_end_starts_a_new_run(faux: Faux):
     agent = Agent(faux.stream, "", [])
 
     def send() -> None:
-        """Do what the screen does. The first prompt() has not returned yet."""
+        """Do what AgentSession does. The first prompt() has not returned yet."""
         assert not agent.steer("One more")
         run = agent.prompt("One more", faux.model)
         late.append(asyncio.create_task(run, eager_start=True))

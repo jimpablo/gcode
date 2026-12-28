@@ -119,8 +119,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
             "/model": self._open_model_list,
             "/quit": self.leave,
         }
-        # Nobody else keeps the task, and Python may throw away one that nobody keeps
-        self._run_task: asyncio.Task[None] | None = None
+        # One for each message that was sent. When it starts a Run, the task ends with the
+        # Run. When it joins one, the task ends at once.
+        # Nobody else keeps them, and Python may throw away a task that nobody keeps.
+        self._prompt_tasks: set[asyncio.Task[None]] = set()
         # What gcode is doing, and since when. AutoRetryStartEvent is the wait for a Retry.
         self._activity: str | AutoRetryStartEvent = WAITING
         self._activity_time = Stopwatch()
@@ -153,8 +155,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
     async def on_unmount(self) -> None:
         """Stop the Run. Textual calls this however gcode ends, also after a bug."""
         self._session.abort()
-        if self._run_task:
-            await self._run_task
+        await asyncio.gather(*self._prompt_tasks)
 
     def _handle_key(self, key: str) -> bool:
         """Do what the key stands for. Return False when it is one for the input."""
@@ -299,22 +300,21 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._show_footer()
 
     def _send(self, text: str) -> None:
-        # Only the Agent knows whether there is a Run that the message can join
-        if self._session.steer(text):
+        joins_a_run = self._session.is_running
+        # Begin right now, or a second Enter could come before the Run has begun
+        task = asyncio.create_task(self._prompt(text), eager_start=True)
+        self._prompt_tasks.add(task)
+        task.add_done_callback(self._prompt_tasks.discard)
+        if joins_a_run:
             self._show_steering_messages()
-        else:
-            self._start_run(text)
-
-    def _start_run(self, text: str) -> None:
+            return
         # The user may have scrolled up to read something
         self.query_one(Conversation).anchor()
         self._activity = WAITING
         self._activity_time = Stopwatch()
-        # Begin right now, or a second Enter could come before the Run has begun
-        self._run_task = asyncio.create_task(self._run(text), eager_start=True)
         self._show_status()
 
-    async def _run(self, text: str) -> None:
+    async def _prompt(self, text: str) -> None:
         try:
             await self._session.prompt(text)
         except Exception as error:  # noqa: BLE001
