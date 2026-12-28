@@ -47,6 +47,11 @@ class AgentSession:
         """The conversation so far."""
         return self._agent.messages
 
+    @property
+    def is_running(self) -> bool:
+        """True while a Run is going on. Only the Agent knows, so ask here every time."""
+        return self._agent.is_running
+
     def subscribe(self, listener: AgentEventSink) -> None:
         """Call `listener` with every Agent Event. It has to be quick: the Run waits."""
         self._listeners.append(listener)

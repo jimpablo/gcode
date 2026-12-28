@@ -1,6 +1,6 @@
 # gcode
 
-A minimal coding agent in Python, modeled on [pi](https://github.com/earendil-works/pi). Give it one request, and it reads, writes and edits files and runs commands to get it done.
+A minimal coding agent in Python, modeled on [pi](https://github.com/earendil-works/pi). Tell it what you need, and it reads, writes and edits files and runs commands to get it done.
 
 ## Getting started
 
@@ -36,12 +36,15 @@ Then set the key: `export DEEPSEEK_API_KEY="your-key"`.
 Start gcode in the directory where you want it to work:
 
 ```sh
+gcode                                              # open a conversation
 gcode "Change Hi to Hello in hello.py"             # do one task and print the answer
 gcode --continue "Now run it"                      # go on with the last conversation here
 gcode --model deepseek/deepseek-flash "Run tests"  # pick a model
 gcode models                                       # list your models
 gcode -h                                           # show all options
 ```
+
+In a conversation, `Enter` sends your message and `Shift+Enter` starts a new line (or `Ctrl+J`, if your terminal does not know `Shift+Enter`). `Esc` or `Ctrl+C` stops gcode while it works, and you can go on talking. To quit, press `Ctrl+C` twice, or `Ctrl+D`.
 
 gcode follows the rules in your project's `AGENTS.md`, or in `CLAUDE.md` if there is no `AGENTS.md`. Rules for all your projects go in `~/.agents/AGENTS.md`.
 

@@ -31,6 +31,8 @@ class Agent:
     ) -> None:
         # The conversation goes on after these
         self.messages = list(messages)
+        # True from the start of a Run until `agent_end`, also while an abort cleans up
+        self.is_running = False
         self._stream = stream
         self._system_prompt = system_prompt
         self._tools = tools
@@ -46,7 +48,12 @@ class Agent:
         self._listeners.append(listener)
 
     async def prompt(self, text: str, model: Model) -> None:
-        """Carry out one Run. It ends with `agent_end`, even after a bug in the loop."""
+        """Carry out one Run. It ends with `agent_end`, even after a bug in the loop.
+
+        There can only be one Run at a time.
+        """
+        if self.is_running:
+            raise RuntimeError("A Run is already going on")
         # The loop works in its own task, so that an abort stops nothing else. Begin
         # right now: a task that is cancelled before it has begun does nothing at all,
         # so the Run would not even report its end.
@@ -66,6 +73,7 @@ class Agent:
     async def _run_loop(self, text: str, model: Model) -> None:
         # Set it here, so that even the first listener can abort the Run
         self._run = asyncio.current_task()
+        self.is_running = True
         try:
             await run_agent_loop(
                 UserMessage(content=text),
@@ -80,6 +88,8 @@ class Agent:
             )
         except Exception as error:  # noqa: BLE001
             self._end_crashed_run(model, error)
+        finally:
+            self.is_running = False
 
     def _end_crashed_run(self, model: Model, error: Exception) -> None:
         """End the Run like any other, with a last reply that says what broke."""

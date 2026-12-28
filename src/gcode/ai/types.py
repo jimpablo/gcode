@@ -32,6 +32,11 @@ class Usage(BaseModel):
     cache_read: int = 0
     cache_write: int = 0
 
+    @property
+    def total(self) -> int:
+        """All tokens that were sent and received."""
+        return self.input + self.output + self.cache_read + self.cache_write
+
 
 class TextContent(BaseModel):
     type: Literal["text"] = "text"

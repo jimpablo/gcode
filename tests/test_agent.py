@@ -805,6 +805,37 @@ def test_abort_without_a_run_does_nothing(faux: Faux):
     assert last_reply(agent).stop_reason == "stop"
 
 
+def test_second_run_is_refused_while_one_is_going_on(faux: Faux):
+    steps: list[str] = []
+    events: list[AgentEvent] = []
+    faux.call_tools(("echo", {"text": "a"}))
+    faux.say("Hello again")
+    agent = Agent(faux.stream, "", [stuck_tool(steps)])
+    agent.subscribe(events.append)
+
+    async def ask_too_early() -> None:
+        first = asyncio.create_task(agent.prompt("Go", faux.model))
+        while not steps:
+            await asyncio.sleep(0)
+        with pytest.raises(RuntimeError, match="already going on"):
+            await agent.prompt("Too early", faux.model)
+
+        agent.abort()
+        # The tool still cleans up, so this one is too early as well
+        with pytest.raises(RuntimeError, match="already going on"):
+            await agent.prompt("Too early", faux.model)
+        await first
+        assert_complete(events)
+
+        await agent.prompt("Now", faux.model)
+
+    asyncio.run(ask_too_early())
+
+    asked = [message.content for message in agent.messages if message.role == "user"]
+    assert asked == ["Go", "Now"]
+    assert last_reply(agent).stop_reason == "stop"
+
+
 def test_every_listener_gets_every_agent_event(faux: Faux):
     first: list[AgentEvent] = []
     second: list[AgentEvent] = []
