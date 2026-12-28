@@ -9,6 +9,7 @@ import functools
 import math
 import re
 import signal
+from datetime import date
 from pathlib import Path
 
 from textual import work
@@ -24,7 +25,12 @@ from gcode.coding_agent.interactive.conversation import Conversation
 from gcode.coding_agent.interactive.picker import Picker
 from gcode.coding_agent.interactive.prompt_input import PromptInput
 from gcode.coding_agent.model_config import ConfigError, list_models, select_model
-from gcode.coding_agent.session_manager import SessionError, SessionManager
+from gcode.coding_agent.session_manager import (
+    SessionError,
+    SessionInfo,
+    SessionManager,
+    find_sessions,
+)
 
 # Ctrl+C has to come twice within this time to quit
 QUIT_OFFER_MS = 2000
@@ -76,7 +82,13 @@ class InteractiveMode(App[None], inherit_bindings=False):
         text-wrap: nowrap;
         text-overflow: ellipsis;
     }
-    Picker { max-height: 10; padding: 0 2; background: transparent; }
+    Picker {
+        max-height: 10;
+        padding: 0 2;
+        background: transparent;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
     Picker > .option-list--option-highlighted {
         background: #343541;
         color: white;
@@ -103,6 +115,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._open_session(session)
         self._commands = {
             "/new": self._start_new_session,
+            "/resume": self._open_session_list,
             "/model": self._open_model_list,
             "/quit": self.leave,
         }
@@ -222,9 +235,12 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._events.put_nowait(text)
 
     def _start_new_session(self) -> None:
+        self._change_session(SessionManager(self._cwd, "interactive"))
+
+    def _change_session(self, manager: SessionManager) -> None:
+        """Leave the current conversation for this one, and keep the Model."""
         # Only the old AgentSession has them, and the screen may be behind
         self._take_back_steering_messages()
-        manager = SessionManager(self._cwd, "interactive")
         self._open_session(AgentSession(self._session.model, self._cwd, manager))
 
     def _open_session(self, session: AgentSession) -> None:
@@ -235,6 +251,33 @@ class InteractiveMode(App[None], inherit_bindings=False):
         # it. A copy, or the messages of the next Run could be drawn twice.
         self._events.put_nowait(list(session.messages))
 
+    def _open_session_list(self) -> None:
+        try:
+            sessions = list(find_sessions(self._cwd))
+        except SessionError as error:
+            self._show_error(str(error))
+            return
+        if not sessions:
+            self._show_error(f"There is no conversation to go back to in {self._cwd}")
+            return
+        choices = [_describe(session) for session in sessions]
+        self.query_one(Picker).open(
+            choices, 0, lambda index: self._resume(sessions[index].path)
+        )
+
+    def _resume(self, path: Path) -> None:
+        try:
+            manager = SessionManager.open(path, self._cwd, "interactive")
+        except SessionError as error:
+            self._show_error(str(error))
+            return
+        self._change_session(manager)
+        try:
+            self._session.model = select_model(manager.last_model)
+        except ConfigError as error:
+            name = self._session.model.name
+            self._show_error(f"{error}. gcode goes on with {name}.")
+
     def _open_model_list(self) -> None:
         try:
             names = list_models()
@@ -244,8 +287,9 @@ class InteractiveMode(App[None], inherit_bindings=False):
         name = self._session.model.name
         # models.json may have changed since gcode started
         current = names.index(name) if name in names else 0
+        choices = [clean_line(name) for name in names]
         self.query_one(Picker).open(
-            names, current, lambda index: self._change_model(names[index])
+            choices, current, lambda index: self._change_model(names[index])
         )
 
     def _change_model(self, name: str) -> None:
@@ -381,3 +425,12 @@ class InteractiveMode(App[None], inherit_bindings=False):
         )
         text = f"{self._cwd.name}   {self._session.model.name}   {tokens:,} tokens"
         self.query_one("#footer", Static).update(clean_text(text))
+
+
+def _describe(session: SessionInfo) -> str:
+    """Show an old Session on one line: when, and what it is about."""
+    time = session.written_at
+    day = "today" if time.date() == date.today() else f"{time:%Y-%m-%d}"
+    when = f"{day} {time:%H:%M}"
+    # As wide as the longest one, 2026-12-26 18:03
+    return f"{when:<16}   {clean_line(session.first_message)}"

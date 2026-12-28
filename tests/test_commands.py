@@ -33,7 +33,7 @@ async def test_unknown_command_says_which_ones_there_are(
     async with open_tui() as tui:
         await tui.send(text)
         await tui.wait_for(
-            f"Error: Unknown command {text}. Commands: /new, /model, /quit"
+            f"Error: Unknown command {text}. Commands: /new, /resume, /model, /quit"
         )
         assert tui.is_open
 
@@ -154,7 +154,7 @@ async def test_new_loses_no_waiting_message(
     assert messages == [{"role": "user", "content": "use tabs"}]
 
 
-@pytest.mark.parametrize("command", ["/new", "/model"])
+@pytest.mark.parametrize("command", ["/new", "/resume", "/model"])
 async def test_during_a_run_a_command_only_says_to_stop_it_first(
     open_tui: OpenTui, gcode: Gcode, server: FakeServer, command: str
 ):

@@ -4,8 +4,6 @@ from collections.abc import Callable, Sequence
 
 from textual.widgets import OptionList
 
-from gcode.coding_agent.interactive.clean_text import clean_line
-
 
 class Picker(OptionList, can_focus=False):
     """It is always there, but hidden until `open`. The keys come from the input."""
@@ -23,8 +21,11 @@ class Picker(OptionList, can_focus=False):
     def open(
         self, choices: Sequence[str], current: int, on_pick: Callable[[int], None]
     ) -> None:
-        """Show the choices, and call `on_pick` with the number of the picked one."""
-        self.set_options(clean_line(choice) for choice in choices)
+        """Show the choices, and call `on_pick` with the number of the picked one.
+
+        Each choice is one line, and has gone through `clean_line`.
+        """
+        self.set_options(choices)
         self.highlighted = current
         self._on_pick = on_pick
         self.display = True
