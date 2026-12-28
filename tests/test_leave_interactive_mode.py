@@ -5,7 +5,7 @@ import signal
 import sys
 
 import pytest
-from conftest import Gcode, provider, read_session, wait_for_text
+from conftest import Gcode, provider, read_session
 from fake_server import FakeServer
 from terminal import LEFT_FULL_SCREEN, Terminal
 
@@ -15,7 +15,7 @@ def start_command(terminal: Terminal, gcode: Gcode, server: FakeServer) -> None:
     server.call_tools(("bash", {"command": "echo $$ > pid; sleep 60"}))
     terminal.wait_for("Ask gcode to do something")
     terminal.press("Go\r")
-    wait_for_text(gcode.project / "pid")
+    terminal.wait_for_file(gcode.project / "pid")
 
 
 def assert_run_was_stopped(gcode: Gcode) -> None:

@@ -9,6 +9,8 @@ import struct
 import subprocess
 import termios
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 from conftest import GCODE, Gcode
 
@@ -57,10 +59,24 @@ class Terminal:
 
     def wait_for(self, text: str) -> None:
         """Wait until gcode has written the text."""
+        self._wait_until(lambda: text in CODES.sub("", self.output), repr(text))
+
+    def wait_for_file(self, path: Path) -> None:
+        """Wait until something is written in the file."""
+        self._wait_until(
+            lambda: path.exists() and path.read_text(encoding="utf-8"), str(path)
+        )
+
+    def _wait_until(self, condition: Callable[[], object], what: str) -> None:
+        """Wait, and read all the time, like a real terminal does.
+
+        When nobody reads, gcode gets stuck, and then even closing the window does not
+        end it.
+        """
         deadline = time.monotonic() + 20
-        while text not in CODES.sub("", self.output):
-            assert time.monotonic() < deadline, f"No {text!r} in {self.output!r}"
-            assert self._read(), f"gcode ended without {text!r}: {self.output!r}"
+        while not condition():
+            assert time.monotonic() < deadline, f"No {what}: {self.output!r}"
+            assert self._read(), f"gcode ended without {what}: {self.output!r}"
 
     def close(self) -> None:
         """Close the window. gcode then gets SIGHUP, and nobody reads what it writes."""
