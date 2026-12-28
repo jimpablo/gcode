@@ -6,16 +6,25 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fake_server import FakeServer
 from faux import Faux
+from tui import Tui, run_tui
+
+from gcode.coding_agent.agent_session import AgentSession
+from gcode.coding_agent.interactive.interactive_mode import InteractiveMode
+from gcode.coding_agent.model_config import select_model
+from gcode.coding_agent.session_manager import SessionManager
 
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
+
+OpenTui = Callable[[], AbstractAsyncContextManager[Tui]]
 
 # A shell turns Ctrl+C off for a job in the background, and gcode would inherit that
 # from the tests. So turn it on again.
@@ -148,3 +157,20 @@ def gcode(tmp_path: Path) -> Iterator[Gcode]:
 def faux() -> Iterator[Faux]:
     with Faux() as faux_model:
         yield faux_model
+
+
+@pytest.fixture
+def open_tui(
+    gcode: Gcode, server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> OpenTui:
+    """Open the TUI in the project folder, with the fake server as the model."""
+    for name, value in gcode.env.items():
+        monkeypatch.setenv(name, value)
+    gcode.write_models({"fake": provider(server, "model")})
+
+    def open_it() -> AbstractAsyncContextManager[Tui]:
+        manager = SessionManager(gcode.project, "interactive")
+        session = AgentSession(select_model(), gcode.project, manager)
+        return run_tui(InteractiveMode(session, gcode.project))
+
+    return open_it

@@ -46,6 +46,8 @@ gcode -h                                           # show all options
 
 In a conversation, `Enter` sends your message and `Shift+Enter` starts a new line (or `Ctrl+J`, if your terminal does not know `Shift+Enter`). `Esc` or `Ctrl+C` stops gcode while it works, and you can go on talking. To quit, press `Ctrl+C` twice, or `Ctrl+D`.
 
+Every tool that gcode uses gets a box: green when it worked, red when it failed. `Ctrl+O` opens all boxes to show the full text, and closes them again.
+
 gcode follows the rules in your project's `AGENTS.md`, or in `CLAUDE.md` if there is no `AGENTS.md`. Rules for all your projects go in `~/.agents/AGENTS.md`.
 
 gcode saves every conversation in `~/.gcode/sessions`, as a file that you can open in any editor. The file also holds what the tools read, so look for secrets in it before you share it. When a command prints too much for the model, all of it is kept in a folder beside that file.

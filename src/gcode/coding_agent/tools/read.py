@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from gcode.agent.types import ToolUpdateCallback
 from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
 from gcode.coding_agent.tools.path_utils import resolve_to_cwd
-from gcode.coding_agent.types import ToolDefinition
+from gcode.coding_agent.types import ToolDefinition, ToolView
 
 
 class ReadArguments(BaseModel):
@@ -32,6 +32,9 @@ def create_read_tool(cwd: Path) -> ToolDefinition:
         # In a thread, so that Ctrl+C gets through while this is busy
         return await asyncio.to_thread(read, arguments)
 
+    def view(arguments: ReadArguments) -> ToolView:
+        return ToolView(name="read", subject=arguments.path, max_rows=0)
+
     return ToolDefinition(
         name="read",
         description=(
@@ -43,6 +46,7 @@ def create_read_tool(cwd: Path) -> ToolDefinition:
         prompt_guidelines=[
             "Look at files with your tools instead of guessing what is in them."
         ],
+        view=view,
     )
 
 

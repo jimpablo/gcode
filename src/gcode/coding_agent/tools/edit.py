@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from difflib import SequenceMatcher
 from itertools import pairwise
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from gcode.agent.types import ToolUpdateCallback
 from gcode.coding_agent.tools.path_utils import resolve_to_cwd
-from gcode.coding_agent.types import ToolDefinition
+from gcode.coding_agent.types import ToolDefinition, ToolView, ViewText
 
 
 class Edit(BaseModel):
@@ -52,6 +53,10 @@ def create_edit_tool(cwd: Path) -> ToolDefinition:
         # In a thread, so that Ctrl+C gets through while this is busy
         return await asyncio.to_thread(edit, arguments)
 
+    def view(arguments: EditArguments) -> ToolView:
+        body = [text for edit in arguments.edits for text in _changed_lines(edit)]
+        return ToolView(name="edit", subject=arguments.path, body=body, max_rows=None)
+
     return ToolDefinition(
         name="edit",
         description=(
@@ -63,7 +68,25 @@ def create_edit_tool(cwd: Path) -> ToolDefinition:
         prompt_guidelines=[
             "Use edit for small changes, with all changes to one file in one call."
         ],
+        view=view,
     )
+
+
+def _changed_lines(edit: Edit) -> list[ViewText]:
+    """Return the lines that are removed and added.
+
+    Models often repeat the lines around a change. They stay as they are.
+    """
+    old = edit.old_text.replace("\r\n", "\n").split("\n")
+    new = edit.new_text.replace("\r\n", "\n").split("\n")
+    changes: list[ViewText] = []
+    steps = SequenceMatcher(None, old, new).get_opcodes()
+    for kind, old_start, old_end, new_start, new_end in steps:
+        if kind != "equal":
+            removed, added = old[old_start:old_end], new[new_start:new_end]
+            changes += [ViewText(text=line, change="removed") for line in removed]
+            changes += [ViewText(text=line, change="added") for line in added]
+    return changes
 
 
 def _apply_edits(original: str, edits: list[Edit]) -> str:

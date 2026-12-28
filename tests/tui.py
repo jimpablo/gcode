@@ -6,8 +6,10 @@ requests, which go to the fake server.
 
 import asyncio
 import contextlib
+import re
 from collections.abc import AsyncGenerator, Callable
 
+from rich.cells import cell_len
 from textual import events
 from textual.pilot import Pilot
 
@@ -31,6 +33,33 @@ class Tui:
         return "\n".join(self.lines)
 
     @property
+    def talk(self) -> list[str]:
+        """The conversation from top to bottom, without empty lines."""
+        end = next(i for i, line in enumerate(self.lines) if line.startswith("───"))
+        # Without the scroll bar on the right
+        width = self._app.size.width - 1
+        talk = [line[:width].strip() for line in self.lines[: end - 1]]
+        return [line for line in talk if line]
+
+    @property
+    def is_all_text(self) -> bool:
+        """False when the terminal would get something else, such as an escape code."""
+        return all(char.isprintable() for char in "".join(self.lines))
+
+    def color_behind(self, text: str) -> str:
+        """Say whether the background of a text is more "red", more "green" or "gray"."""
+        for strip in self._app.screen._compositor.render_strips():
+            if text in strip.text:
+                start = cell_len(strip.text[: strip.text.index(text)])
+                (segment, *_) = strip.crop(start, start + 1)
+                assert segment.style and segment.style.bgcolor
+                red, green, blue = segment.style.bgcolor.get_truecolor()
+                if red == green:
+                    return "gray"
+                return "red" if red > max(green, blue) else "green"
+        raise AssertionError(f"No {text!r} on this screen:\n{self.screen}")
+
+    @property
     def is_open(self) -> bool:
         return self._app.is_running
 
@@ -39,13 +68,19 @@ class Tui:
         """What gcode has copied last."""
         return self._app.clipboard
 
-    async def select(self, text: str) -> None:
-        """Select a text on the screen with the mouse."""
-        (row,) = [row for row, line in enumerate(self.lines) if text in line]
-        column = self.lines[row].index(text)
+    async def select(self, text: str, to: str = "") -> None:
+        """Select a text on the screen with the mouse, or all from there `to` another."""
+        column, row = self._find(text)
         await self._pilot.mouse_down(offset=(column, row))
-        await self._pilot.hover(offset=(column + len(text) - 1, row))
-        await self._pilot.mouse_up(offset=(column + len(text) - 1, row))
+        end = to or text
+        column, row = self._find(end)
+        await self._pilot.hover(offset=(column + len(end) - 1, row))
+        await self._pilot.mouse_up(offset=(column + len(end) - 1, row))
+
+    def _find(self, text: str) -> tuple[int, int]:
+        """Return the column and the row of a text that is on the screen once."""
+        (row,) = [row for row, line in enumerate(self.lines) if text in line]
+        return self.lines[row].index(text), row
 
     async def scroll_up(self) -> None:
         """Turn the mouse wheel over the conversation."""
@@ -86,14 +121,15 @@ class Tui:
     async def wait_for_end(self) -> None:
         """Wait until no Run is going on, as far as the user can see."""
         await self.wait_until(
-            lambda: "Esc to stop" not in self.screen, "A Run is still going on"
+            lambda: not re.search("Esc to stop|Trying again", self.screen),
+            "A Run is still going on",
         )
 
 
 @contextlib.asynccontextmanager
 async def run_tui(app: InteractiveMode) -> AsyncGenerator[Tui]:
-    # Wide enough that no line of a test has to wrap
-    async with app.run_test(size=(100, 40)) as pilot:
+    # Big enough that few lines of a test have to wrap, and nothing scrolls away
+    async with app.run_test(size=(100, 60)) as pilot:
         try:
             yield Tui(app, pilot)
         finally:

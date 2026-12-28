@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from gcode.agent.types import ToolUpdateCallback
 from gcode.coding_agent.tools.path_utils import resolve_to_cwd
-from gcode.coding_agent.types import ToolDefinition
+from gcode.coding_agent.types import ToolDefinition, ToolView, ViewText
 
 
 class WriteArguments(BaseModel):
@@ -28,6 +28,15 @@ def create_write_tool(cwd: Path) -> ToolDefinition:
         # In a thread, so that Ctrl+C gets through while this is busy
         return await asyncio.to_thread(write, arguments)
 
+    def view(arguments: WriteArguments) -> ToolView:
+        return ToolView(
+            name="write",
+            subject=arguments.path,
+            body=[ViewText(text=arguments.content)],
+            max_rows=10,
+            keep="start",
+        )
+
     return ToolDefinition(
         name="write",
         description=(
@@ -37,4 +46,5 @@ def create_write_tool(cwd: Path) -> ToolDefinition:
         parameters=WriteArguments,
         execute=execute,
         prompt_guidelines=["Use write only for new files or complete rewrites."],
+        view=view,
     )

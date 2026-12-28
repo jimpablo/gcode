@@ -25,18 +25,18 @@ class AgentSession:
     ) -> None:
         self.model = model
         self._session_manager = session_manager
-        self._tools = [
+        self.tools = [
             create_read_tool(cwd),
             create_write_tool(cwd),
             create_edit_tool(cwd),
             create_bash_tool(cwd, session_manager.create_output_file),
         ]
         context_files = load_context_files(cwd)
-        self._system_prompt = build_system_prompt(self._tools, cwd, context_files)
+        self._system_prompt = build_system_prompt(self.tools, cwd, context_files)
         self._agent = Agent(
             stream,
             self._system_prompt,
-            self._tools,
+            self.tools,
             messages=session_manager.messages,
         )
         self._agent.subscribe(self._handle_agent_event)
@@ -58,7 +58,7 @@ class AgentSession:
 
     async def prompt(self, text: str) -> None:
         """Carry out one Run, and save it in the Session while it happens."""
-        self._session_manager.start_run(self.model, self._system_prompt, self._tools)
+        self._session_manager.start_run(self.model, self._system_prompt, self.tools)
         await self._agent.prompt(text, self.model)
 
     def abort(self) -> None:

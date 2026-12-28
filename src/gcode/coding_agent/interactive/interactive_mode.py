@@ -5,13 +5,14 @@ screen takes it out and draws it. So a Run never waits for the screen.
 """
 
 import asyncio
+import math
 from pathlib import Path
 
 from textual import work
 from textual.app import App, ComposeResult
 from textual.widgets import Static
 
-from gcode.agent.types import AgentEvent
+from gcode.agent.types import AgentEvent, AutoRetryStartEvent
 from gcode.ai.stopwatch import Stopwatch
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.interactive.clean_text import clean_text
@@ -21,6 +22,8 @@ from gcode.coding_agent.session_manager import SessionError
 
 # Ctrl+C has to come twice within this time to quit
 QUIT_OFFER_MS = 2000
+
+WAITING = "Waiting for the model"
 
 
 async def run_interactive_mode(session: AgentSession, cwd: Path) -> int:
@@ -39,11 +42,19 @@ class InteractiveMode(App[None], inherit_bindings=False):
     .user { background: #343541; text-style: bold; padding: 1; margin-bottom: 1; }
     .model { background: transparent; padding: 0 1; margin: 0; }
     .model MarkdownFence { margin: 0 0 1 0; }
-    .tool, .note, .error { padding: 0 1; margin-bottom: 1; }
-    .tool { color: ansi_bright_cyan; }
+    .tool { height: auto; background: #33332a; padding: 1; margin-bottom: 1; }
+    .tool.worked { background: #283228; }
+    .tool.failed { background: #3c2828; }
+    .note, .error { padding: 0 1; margin-bottom: 1; }
     .note { color: #888888; }
     .error { color: #ff6b6b; }
-    #status { height: 1; padding: 0 2; color: orange; }
+    #status {
+        height: 1;
+        padding: 0 2;
+        color: orange;
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
+    }
     PromptInput {
         height: auto;
         max-height: 10;
@@ -63,16 +74,17 @@ class InteractiveMode(App[None], inherit_bindings=False):
         session.subscribe(self._events.put_nowait)
         # Nobody else keeps the task, and Python may throw away one that nobody keeps
         self._run_task: asyncio.Task[None] | None = None
-        self._run_time = Stopwatch()
-        self._activity = "Working"
+        # What gcode is doing, and since when. AutoRetryStartEvent is the wait for a Retry.
+        self._activity: str | AutoRetryStartEvent = WAITING
+        self._activity_time = Stopwatch()
         # What has arrived so far of the text that the model is writing
         self._arrived = ""
         # Started by a Ctrl+C that had nothing else to do. The next one then quits.
         self._quit_offer: Stopwatch | None = None
 
     def compose(self) -> ComposeResult:
-        yield Conversation()
-        yield Static(id="status")
+        yield Conversation(self._session.tools)
+        yield Static(id="status", markup=False)
         yield PromptInput(self._handle_key)
         yield Static(id="footer", markup=False)
 
@@ -98,6 +110,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
             case "ctrl+d":
                 if not self._session.is_running and not prompt_input.text:
                     self.exit()
+            case "ctrl+o":
+                self.query_one(Conversation).open_or_close_boxes()
             case _:
                 return False
         return True
@@ -130,7 +144,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
     def _start_run(self, text: str) -> None:
         # The user may have scrolled up to read something
         self.query_one(Conversation).anchor()
-        self._run_time = Stopwatch()
+        self._activity = WAITING
+        self._activity_time = Stopwatch()
         # Begin right now, or a second Enter could come before the Run has begun
         self._run_task = asyncio.create_task(self._run(text), eager_start=True)
         self._show_status()
@@ -158,32 +173,50 @@ class InteractiveMode(App[None], inherit_bindings=False):
             raise event
         match event.type:
             case "message_start":
-                self._activity = "Working"
+                self._set_activity(WAITING)
                 self._arrived = ""
             case "message_update":
                 piece = event.assistant_message_event
                 if piece.type == "thinking_delta":
-                    self._activity = "Thinking"
+                    self._set_activity("Thinking")
                 elif piece.type == "text_delta":
-                    self._activity = "Working"
+                    self._set_activity("Working")
                     self._arrived += piece.delta
                 # When more is waiting already, draw it all at once
                 if self._arrived and self._events.empty():
                     await conversation.show_preview(self._arrived)
             case "message_end":
-                self._activity = "Working"
                 await conversation.add_message(event.message)
                 self._show_footer()
+            case "tool_execution_start":
+                self._set_activity(f"Running {event.tool_name}")
+                conversation.start_tool(event.tool_call_id)
+            case "auto_retry_start":
+                self._set_activity(event)
+
+    def _set_activity(self, activity: str | AutoRetryStartEvent) -> None:
+        if activity != self._activity:
+            self._activity = activity
+            self._activity_time = Stopwatch()
 
     def _show_status(self) -> None:
         """Say what gcode is doing, in the line above the input."""
         text = ""
         if self._session.is_running:
-            seconds = self._run_time.elapsed_ms() // 1000
-            text = f"{self._activity}... {seconds}s, Esc to stop"
+            text = self._describe_activity()
         elif self._offers_to_quit():
             text = "Press Ctrl+C again to quit"
+        # What the server said or the name of a tool may have several lines
+        text = " ".join(clean_text(text).split())
         self.query_one("#status", Static).update(text)
+
+    def _describe_activity(self) -> str:
+        activity, ms = self._activity, self._activity_time.elapsed_ms()
+        if isinstance(activity, str):
+            return f"{activity}... {ms // 1000}s, Esc to stop"
+        seconds = math.ceil(max(0, activity.delay_ms - ms) / 1000)
+        attempt = f"{activity.attempt}/{activity.max_attempts}"
+        return f"Trying again ({attempt}) in {seconds}s: {activity.error_message}"
 
     def _show_footer(self) -> None:
         """Show the folder, the Model, and the tokens of this Session."""

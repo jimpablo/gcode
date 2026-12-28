@@ -66,7 +66,7 @@ A notice from the **Agent layer** about what just happened in a **Run**, such as
 _Avoid_: event (on its own)
 
 **Tool Definition**:
-Everything the **Coding Agent layer** says about one tool: how to run it, and the rules for the model when using it.
+Everything the **Coding Agent layer** says about one tool: how to run it, the rules for the model when using it, and what its box shows in **Interactive Mode**.
 _Avoid_: tool description, tool config
 
 **Tool Call**:
