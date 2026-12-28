@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from conftest import GCODE, Gcode, provider, read_session
+from conftest import GCODE, Gcode, provider, read_session, session_path
 from fake_server import FakeServer
 from terminal import LEFT_FULL_SCREEN, Terminal
 
@@ -107,13 +107,77 @@ def test_closed_stdin_is_no_terminal_either(gcode: Gcode, server: FakeServer):
     assert result.stderr == "Error: Without a prompt, gcode needs a terminal\n"
 
 
-def test_continue_still_needs_a_prompt(gcode: Gcode, server: FakeServer):
+@pytest.mark.parametrize("option", ["--continue", "-c"])
+def test_continue_opens_the_last_session(gcode: Gcode, server: FakeServer, option: str):
+    gcode.write_models({"fake": provider(server, "first", "second", "third")})
+    server.say("Hello.")
+    gcode.run("--model", "fake/second", "Say hi")
+    path = session_path(gcode)
+    before = path.read_bytes(), path.stat().st_mtime_ns
+
+    terminal = Terminal(gcode, option)
+    terminal.wait_for("Hello.")
+    terminal.wait_for("fake/second")
+    # Opening it does not change the file
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+    server.say("Bye.")
+    terminal.press("Say bye\r")
+    terminal.wait_for("Bye.")
+    terminal.press("\x04")
+    assert terminal.wait_for_exit() == 0
+
+    assert server.requests[1].body["model"] == "second"
+    assert server.requests[1].body["messages"] == [
+        {"role": "user", "content": "Say hi"},
+        {"role": "assistant", "content": [{"type": "text", "text": "Hello."}]},
+        {"role": "user", "content": "Say bye"},
+    ]
+    # The new lines are at the end of the same file
+    assert path.read_bytes().startswith(before[0])
+    runs = [line for line in read_session(gcode) if line["type"] == "run_start"]
+    assert [run["mode"] for run in runs] == ["print", "interactive"]
+
+
+def test_continue_with_another_model(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "first", "second", "third")})
+    server.say("Hello.")
+    gcode.run("--model", "fake/second", "Say hi")
+
+    terminal = Terminal(gcode, "--continue", "--model", "fake/third")
+    terminal.wait_for("fake/third")
+    server.say("Bye.")
+    terminal.press("Say bye\r")
+    terminal.wait_for("Bye.")
+
+    assert server.requests[1].body["model"] == "third"
+
+
+def test_session_that_cannot_be_opened_is_an_error_before_the_screen(
+    gcode: Gcode, server: FakeServer
+):
+    def refuse(reason: str) -> None:
+        terminal = Terminal(gcode, "--continue")
+        assert terminal.wait_for_exit() == 1
+        assert terminal.output.startswith("Error: ")
+        assert reason in terminal.output
+        assert "\x1b" not in terminal.output
+
     gcode.write_models({"fake": provider(server, "model")})
+    refuse("There is no conversation to go on with")
 
-    terminal = Terminal(gcode, "--continue")
+    server.say("Hello.")
+    gcode.run("Say hi")
+    gcode.write_models({"fake": provider(server, "other")})
+    refuse("does not list fake/model")
+    no_key = provider(server, "model") | {"apiKey": "$GCODE_TEST_NO_KEY"}
+    gcode.write_models({"fake": no_key})
+    refuse("GCODE_TEST_NO_KEY is not set")
 
-    assert terminal.wait_for_exit() != 0
-    assert "\x1b[?1049h" not in terminal.output
+    path = session_path(gcode)
+    saved = path.read_text(encoding="utf-8")
+    newer = saved.replace('"version": 1', '"version": 2', 1)
+    path.write_text(newer, encoding="utf-8")
+    refuse("A newer gcode saved the Session")
 
 
 def test_print_mode_does_not_load_textual(gcode: Gcode, server: FakeServer):

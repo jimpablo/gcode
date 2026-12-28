@@ -12,6 +12,7 @@ from collections.abc import AsyncGenerator, Callable
 from rich.cells import cell_len
 from textual import events
 from textual.pilot import Pilot
+from textual.strip import Strip
 
 from gcode.coding_agent.interactive.interactive_mode import InteractiveMode
 
@@ -24,9 +25,12 @@ class Tui:
     @property
     def lines(self) -> list[str]:
         """What is on the screen right now."""
-        # Textual has no public way to read it as text
-        strips = self._app.screen._compositor.render_strips()
-        return [strip.text.rstrip() for strip in strips]
+        return [strip.text.rstrip() for strip in self._strips]
+
+    @property
+    def _strips(self) -> list[Strip]:
+        # Textual has no public way to read the screen
+        return self._app.screen._compositor.render_strips()
 
     @property
     def screen(self) -> str:
@@ -35,11 +39,21 @@ class Tui:
     @property
     def talk(self) -> list[str]:
         """The conversation from top to bottom, without empty lines."""
-        end = next(i for i, line in enumerate(self.lines) if line.startswith("───"))
         # Without the scroll bar on the right
         width = self._app.size.width - 1
-        talk = [line[:width].strip() for line in self.lines[: end - 1]]
+        talk = [line[:width].strip() for line in self.lines[: self._end_of_talk]]
         return [line for line in talk if line]
+
+    @property
+    def _end_of_talk(self) -> int:
+        """The row of the line that says what gcode is doing. The input is below it."""
+        borders = [i for i, line in enumerate(self.lines) if line.startswith("───")]
+        return borders[0] - 1
+
+    @property
+    def picture(self) -> list[Strip]:
+        """The conversation with its colors, to compare it with another one."""
+        return self._strips[: self._end_of_talk]
 
     @property
     def is_all_text(self) -> bool:
@@ -48,7 +62,7 @@ class Tui:
 
     def color_behind(self, text: str) -> str:
         """Say whether the background of a text is more "red", more "green" or "gray"."""
-        for strip in self._app.screen._compositor.render_strips():
+        for strip in self._strips:
             if text in strip.text:
                 start = cell_len(strip.text[: strip.text.index(text)])
                 (segment, *_) = strip.crop(start, start + 1)

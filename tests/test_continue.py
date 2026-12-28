@@ -1,7 +1,6 @@
 """Go on with a Session: run the real gcode again, and look at what the model gets."""
 
 import json
-import os
 import signal
 import subprocess
 import threading
@@ -12,6 +11,7 @@ from conftest import (
     GCODE,
     Gcode,
     asked,
+    kill_while_a_command_runs,
     provider,
     read_session,
     session_path,
@@ -359,18 +359,7 @@ def test_goes_on_after_a_kill_while_the_model_answers(gcode: Gcode, server: Fake
 
 def test_goes_on_after_a_kill_while_a_command_runs(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
-    started = gcode.project / "started"
-    server.call_tools(
-        ("bash", {"command": "echo one"}),
-        # A kill leaves the command alone. With `exec` it has only this one process.
-        ("bash", {"command": "echo $$ >> started; exec sleep 60"}),
-        ("write", {"path": "three.txt", "content": "Hi"}),
-    )
-    process = gcode.start("Do three things")
-    wait_for_text(started)
-    process.kill()
-    process.communicate(timeout=20)
-    os.kill(int(started.read_text(encoding="utf-8")), signal.SIGKILL)
+    started = kill_while_a_command_runs(gcode, server)
 
     server.say("Hello")
     result = gcode.run("--continue", "Go on")

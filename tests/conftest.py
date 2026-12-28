@@ -2,14 +2,15 @@
 
 import asyncio
 import json
+import os
 import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 from fake_server import FakeServer
@@ -24,7 +25,12 @@ from gcode.coding_agent.session_manager import SessionManager
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
 
-OpenTui = Callable[[], AbstractAsyncContextManager[Tui]]
+
+class OpenTui(Protocol):
+    def __call__(self, go_on: bool = False) -> AbstractAsyncContextManager[Tui]:
+        """Open the TUI. With `go_on`, do it like gcode --continue."""
+        ...
+
 
 # A shell turns Ctrl+C off for a job in the background, and gcode would inherit that
 # from the tests. So turn it on again.
@@ -132,6 +138,23 @@ def wait_for_text(path: Path) -> None:
         time.sleep(0.01)
 
 
+def kill_while_a_command_runs(gcode: Gcode, server: FakeServer) -> Path:
+    """Kill gcode in the second of three Tool Calls. Return the file that it writes."""
+    started = gcode.project / "started"
+    server.call_tools(
+        ("bash", {"command": "echo one"}),
+        # A kill leaves the command alone. With `exec` it has only this one process.
+        ("bash", {"command": "echo $$ >> started; exec sleep 60"}),
+        ("write", {"path": "three.txt", "content": "Hi"}),
+    )
+    process = gcode.start("Do three things")
+    wait_for_text(started)
+    process.kill()
+    process.communicate(timeout=20)
+    os.kill(int(started.read_text(encoding="utf-8")), signal.SIGKILL)
+    return started
+
+
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeServer]:
     # No proxy on the way to the fake server, for tests that do not start gcode
@@ -181,9 +204,11 @@ def open_tui(
         monkeypatch.setenv(name, value)
     gcode.write_models({"fake": provider(server, "model")})
 
-    def open_it() -> AbstractAsyncContextManager[Tui]:
-        manager = SessionManager(gcode.project, "interactive")
-        session = AgentSession(select_model(), gcode.project, manager)
+    def open_it(go_on: bool = False) -> AbstractAsyncContextManager[Tui]:
+        start = SessionManager.continue_last if go_on else SessionManager
+        manager = start(gcode.project, "interactive")
+        model = select_model(manager.last_model)
+        session = AgentSession(model, gcode.project, manager)
         return run_tui(InteractiveMode(session, gcode.project))
 
     return open_it
