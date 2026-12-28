@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from gcode.agent.types import ToolUpdateCallback
 from gcode.coding_agent.tools.command_output import CommandOutput
 from gcode.coding_agent.tools.limits import MAX_KB, MAX_LINES
-from gcode.coding_agent.types import ToolDefinition
+from gcode.coding_agent.types import ToolDefinition, ToolView
 
 
 class BashArguments(BaseModel):
@@ -49,6 +49,9 @@ def create_bash_tool(
             raise RuntimeError(f"{text}\n\n{problem}")
         return text
 
+    def view(arguments: BashArguments) -> ToolView:
+        return ToolView(name="$", subject=arguments.command, shows_time=True)
+
     return ToolDefinition(
         name="bash",
         description=(
@@ -62,6 +65,7 @@ def create_bash_tool(
         prompt_guidelines=[
             "Use bash to find files and to search in them, with ls, find and grep."
         ],
+        view=view,
     )
 
 

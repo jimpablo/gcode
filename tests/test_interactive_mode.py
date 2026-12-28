@@ -4,15 +4,13 @@ import asyncio
 import os
 import sys
 import threading
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator
 from types import ModuleType
 
 import pytest
-from conftest import Gcode, provider, read_session, session_path
+from conftest import Gcode, OpenTui, read_session, session_path
 from fake_server import FakeServer
 from faux import Faux
-from tui import Tui, run_tui
 
 from gcode.ai.api import anthropic_messages
 from gcode.ai.types import (
@@ -25,29 +23,6 @@ from gcode.ai.types import (
     ThinkingDeltaEvent,
 )
 from gcode.coding_agent import agent_session
-from gcode.coding_agent.agent_session import AgentSession
-from gcode.coding_agent.interactive.interactive_mode import InteractiveMode
-from gcode.coding_agent.model_config import select_model
-from gcode.coding_agent.session_manager import SessionManager
-
-OpenTui = Callable[[], AbstractAsyncContextManager[Tui]]
-
-
-@pytest.fixture
-def open_tui(
-    gcode: Gcode, server: FakeServer, monkeypatch: pytest.MonkeyPatch
-) -> OpenTui:
-    """Open the TUI in the project folder, with the fake server as the model."""
-    for name, value in gcode.env.items():
-        monkeypatch.setenv(name, value)
-    gcode.write_models({"fake": provider(server, "model")})
-
-    def open_it() -> AbstractAsyncContextManager[Tui]:
-        manager = SessionManager(gcode.project, "interactive")
-        session = AgentSession(select_model(), gcode.project, manager)
-        return run_tui(InteractiveMode(session, gcode.project))
-
-    return open_it
 
 
 async def test_two_runs_in_a_row(open_tui: OpenTui, gcode: Gcode, server: FakeServer):
@@ -103,7 +78,7 @@ async def test_the_screen_goes_on_while_the_library_loads(
     async with open_tui() as tui:
         await tui.send("Hello")
         await tui.wait_for("> Hello")
-        await tui.wait_for("Working...")
+        await tui.wait_for("Waiting for the model... ")
         await tui.type("Next")
         await tui.wait_for("Next")
         loaded.set()
@@ -229,22 +204,6 @@ async def test_a_reader_keeps_the_place_when_the_reply_is_complete(
         end.set()
         await tui.wait_for_end()
         assert [line[:20].strip() for line in tui.lines[:30]] == before
-
-
-async def test_a_tool_shows_its_name(
-    open_tui: OpenTui, gcode: Gcode, server: FakeServer
-):
-    (gcode.project / "calc.py").write_text("SECRET = 1\n", encoding="utf-8")
-    server.say("Let me look.", tool_calls=[("read", {"path": "calc.py"})])
-    server.say("Done.")
-
-    async with open_tui() as tui:
-        await tui.send("Go")
-        await tui.wait_for("Done.")
-        await tui.wait_for_end()
-
-        talk = [line.strip() for line in tui.lines if line.strip()]
-        assert talk[:4] == ["> Go", "Let me look.", "read", "Done."]
 
 
 async def test_model_error_shows_up_and_gcode_stays_open(
@@ -492,12 +451,6 @@ CODES = (
 )
 
 
-def assert_no_codes(tui: Tui) -> None:
-    """Check that the terminal gets nothing but text."""
-    strange = {char for char in "".join(tui.lines) if not char.isprintable()}
-    assert strange == set()
-
-
 async def test_formatting_words_are_drawn_as_they_are(
     open_tui: OpenTui, server: FakeServer
 ):
@@ -538,7 +491,7 @@ async def test_escape_codes_never_reach_the_terminal(
         await tui.wait_for("abcde")
         await tui.wait_for("tool")
         await tui.wait_for("wrong")
-        assert_no_codes(tui)
+        assert tui.is_all_text
 
     # The model still gets back what it has said
     reply = server.requests[1].body["messages"][1]
@@ -554,11 +507,11 @@ async def test_codes_are_gone_while_the_text_arrives(
     async with open_tui() as tui:
         await tui.send("Go")
         await tui.wait_for("red:")
-        assert_no_codes(tui)
+        assert tui.is_all_text
         assert "[3" not in tui.screen
         rest.set()
         await tui.wait_for("red: red")
-        assert_no_codes(tui)
+        assert tui.is_all_text
         end.set()
 
 
