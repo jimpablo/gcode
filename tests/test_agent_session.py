@@ -23,13 +23,16 @@ def session(
     return AgentSession(faux.model, tmp_path, SessionManager(tmp_path, "interactive"))
 
 
+def read_lines(settings: Path) -> list[dict[str, Any]]:
+    """Read the only Session file."""
+    (path,) = settings.glob("sessions/*/*.jsonl")
+    text = path.read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.split("\n")[:-1]]
+
+
 def read_messages(settings: Path) -> list[dict[str, Any]]:
     """Return the messages in the only Session file."""
-    (path,) = settings.glob("sessions/*/*.jsonl")
-    lines = [
-        json.loads(line) for line in path.read_text(encoding="utf-8").split("\n")[:-1]
-    ]
-    return [line["message"] for line in lines if line["type"] == "message"]
+    return [line["message"] for line in read_lines(settings) if "message" in line]
 
 
 def test_a_screen_hears_the_whole_run(faux: Faux, session: AgentSession):
@@ -69,3 +72,69 @@ def test_a_bug_in_a_screen_loses_no_message(
     # The Run ends like after any other bug in gcode
     assert reply["stop_reason"] == "crashed"
     assert reply["error_message"].endswith("KeyError: 'oops'")
+
+
+def test_message_sent_during_a_run_joins_it(
+    faux: Faux, session: AgentSession, tmp_path: Path
+):
+    sent: list[asyncio.Task[None]] = []
+    faux.say("Hello")
+    faux.say("With tabs now")
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "message_update" and not sent:
+            message = session.prompt("use tabs")
+            sent.append(asyncio.create_task(message, eager_start=True))
+
+    async def carry_out() -> None:
+        await session.prompt("Go")
+        await sent[0]
+
+    session.subscribe(listen)
+    asyncio.run(carry_out())
+
+    assert [line["type"] for line in read_lines(tmp_path)] == [
+        "session",
+        "run_start",
+        "context",
+        *["message"] * 4,
+        "run_end",
+    ]
+    asked = [m["content"] for m in read_messages(tmp_path) if m["role"] == "user"]
+    assert asked == ["Go", "use tabs"]
+
+
+def test_message_sent_right_after_a_run_starts_a_new_one(
+    faux: Faux, session: AgentSession, tmp_path: Path
+):
+    sent: list[asyncio.Task[None]] = []
+    faux.say("Hello")
+    faux.say("Bye")
+
+    def send() -> None:
+        # The prompt() of the first Run has not returned yet
+        sent.append(asyncio.create_task(session.prompt("One more"), eager_start=True))
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "agent_end" and not sent:
+            # As soon as the Agent has finished what it is doing
+            asyncio.get_running_loop().call_soon(send)
+
+    async def carry_out() -> None:
+        await session.prompt("Go")
+        await sent[0]
+
+    session.subscribe(listen)
+    asyncio.run(carry_out())
+
+    assert [line["type"] for line in read_lines(tmp_path)] == [
+        "session",
+        "run_start",
+        "context",
+        *["message"] * 2,
+        "run_end",
+        "run_start",
+        *["message"] * 2,
+        "run_end",
+    ]
+    assert session.take_back_steering_messages() == []

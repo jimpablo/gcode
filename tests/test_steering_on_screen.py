@@ -1,5 +1,6 @@
 """Send messages during a Run in the TUI. The fake server plays the model."""
 
+import os
 import threading
 
 import pytest
@@ -173,3 +174,27 @@ async def test_each_waiting_message_has_one_line(open_tui: OpenTui, server: Fake
         assert len(waiting) == 2
         assert tui.is_all_text
     never_sent.set()
+
+
+async def test_leaving_waits_for_the_run_that_a_message_has_joined(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer
+):
+    server.call_tools(("bash", {"command": "echo $$ > pid; sleep 60"}))
+
+    async with open_tui() as tui:
+        await tui.send("Fix it")
+        await tui.wait_until((gcode.project / "pid").exists, "No command runs")
+        await tui.send("use tabs")
+        await tui.wait_for('Waiting: "use tabs"')
+
+    # As soon as gcode has left, the command is gone, and the Session is complete
+    with pytest.raises(ProcessLookupError):
+        os.killpg(int((gcode.project / "pid").read_text(encoding="utf-8")), 0)
+    assert [line["type"] for line in read_session(gcode)] == [
+        "session",
+        "run_start",
+        "context",
+        # The prompt, the Tool Call, its Tool Result, and the reply that was stopped
+        *["message"] * 4,
+        "run_end",
+    ]
