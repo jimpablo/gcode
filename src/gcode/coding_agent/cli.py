@@ -7,7 +7,6 @@ from importlib.metadata import version
 from pathlib import Path
 
 from gcode.coding_agent.agent_session import AgentSession
-from gcode.coding_agent.git_info import read_gcode_commit
 from gcode.coding_agent.model_config import ConfigError, list_models, select_model
 from gcode.coding_agent.print_mode import run_print_mode
 from gcode.coding_agent.session_manager import SessionError, SessionManager
@@ -48,15 +47,11 @@ def main() -> int:
     parser.add_argument(
         "-v",
         "--version",
-        action="store_true",
+        action="version",
+        version=f"gcode {version('gcode')}",
         help="show the version of gcode and exit",
     )
     args = parser.parse_args()
-    if args.version:
-        # Not a "version" action of argparse: that would ask git at every start
-        commit = read_gcode_commit()
-        print(f"gcode {version('gcode')}" + (f" ({commit[:7]})" if commit else ""))
-        return 0
 
     # Textual reads the keys from stdin, and draws on stderr. Whoever takes stdout, such
     # as $(gcode "..."), wants only the answer.

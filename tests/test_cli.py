@@ -1,7 +1,7 @@
 """Run the real gcode command like a user does, and check what the user sees."""
 
 import pytest
-from conftest import CHECKOUT, Gcode, asked, git, provider, read_session
+from conftest import Gcode, asked, provider, read_session
 from fake_server import FakeServer
 
 
@@ -14,22 +14,9 @@ def test_help_shows_usage(gcode: Gcode):
 
 
 @pytest.mark.parametrize("option", ["-v", "--version"])
-def test_version_names_the_commit(gcode: Gcode, option: str):
-    commit = git(CHECKOUT, "rev-parse", "HEAD")
-
+def test_shows_its_version(gcode: Gcode, option: str):
     # There is no models.json
     result = gcode.run(option)
-
-    assert result.returncode == 0
-    assert result.stdout == f"gcode 0.1.0 ({commit[:7]})\n"
-    assert result.stderr == ""
-
-
-def test_version_without_a_commit(gcode: Gcode):
-    # No git can be found here
-    gcode.env["PATH"] = str(gcode.home)
-
-    result = gcode.run("--version")
 
     assert result.returncode == 0
     assert result.stdout == "gcode 0.1.0\n"

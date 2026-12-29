@@ -27,9 +27,6 @@ from gcode.coding_agent.session_manager import SessionManager
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
 
-# Where the gcode under test comes from
-CHECKOUT = Path(__file__).parents[1]
-
 # Runs until a test writes the file "go" in the project folder
 WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finished"
 
@@ -132,19 +129,6 @@ def write_skill(folder: Path, text: str) -> Path:
     path = folder / "SKILL.md"
     path.write_text(text, encoding="utf-8")
     return path
-
-
-def git(folder: Path, *args: str) -> str:
-    """Run git without the user's own settings, and return what it prints."""
-    result = subprocess.run(
-        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
-        cwd=folder,
-        env={"HOME": str(folder)},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stdout.strip()
 
 
 def system_prompt(gcode: Gcode, server: FakeServer) -> str:
