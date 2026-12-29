@@ -22,22 +22,15 @@ class Skill:
     name: str
     description: str
     path: Path
-    disable_model_invocation: bool = False
+    disable_model_invocation: bool
 
 
 def load_skills(cwd: Path) -> tuple[list[Skill], list[str]]:
     """Read the Skills that apply in `cwd`. Closest folder first, then ~/.agents/skills."""
     skills: list[Skill] = []
     warnings: list[str] = []
-    seen_roots: set[Path] = set()
     seen_names: set[str] = set()
     for folder in _skill_roots(cwd):
-        if not folder.is_dir():
-            continue
-        real_folder = folder.resolve()
-        if real_folder in seen_roots:
-            continue
-        seen_roots.add(real_folder)
         for entry in sorted(folder.iterdir(), key=lambda path: path.name):
             skill_file = entry / "SKILL.md"
             if not entry.is_dir() or not skill_file.is_file():
@@ -54,21 +47,30 @@ def load_skills(cwd: Path) -> tuple[list[Skill], list[str]]:
 
 
 def _skill_roots(cwd: Path) -> list[Path]:
-    """List the .agents/skills folders to search, closest to `cwd` first."""
-    roots = [folder / ".agents" / "skills" for folder in reversed(project_folders(cwd))]
-    roots.append(Path.home() / ".agents" / "skills")
+    """List the existing .agents/skills folders to search, closest to `cwd` first."""
+    candidates = [
+        folder / ".agents" / "skills" for folder in reversed(project_folders(cwd))
+    ]
+    candidates.append(Path.home() / ".agents" / "skills")
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for folder in candidates:
+        if not folder.is_dir():
+            continue
+        real_folder = folder.resolve()
+        if real_folder not in seen:
+            seen.add(real_folder)
+            roots.append(folder)
     return roots
 
 
 def _read_skill(path: Path) -> Skill:
     try:
-        text = path.read_text(encoding="utf-8")
+        # utf-8-sig strips a BOM if present; errors="replace" avoids decode crashes
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError as error:
         raise _SkipSkill(error.strerror or str(error)) from error
-    except UnicodeDecodeError as error:
-        raise _SkipSkill("it is not valid UTF-8") from error
 
-    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     match = FRONTMATTER.match(text)
     if match is not None:
         try:

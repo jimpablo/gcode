@@ -1,4 +1,4 @@
-"""The system prompt: who the model is, what it can do, and the user's rules."""
+"""The system prompt: who the model is, what it can do, the user's rules and Skills."""
 
 from pathlib import Path
 from xml.sax.saxutils import escape

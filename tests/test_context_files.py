@@ -1,19 +1,7 @@
 """Check which Context Files the model gets. The fake server plays the model."""
 
-from conftest import Gcode, provider
+from conftest import Gcode, system_prompt
 from fake_server import FakeServer
-
-
-def system_prompt(gcode: Gcode, server: FakeServer) -> str:
-    """Run gcode, and return the system prompt that the model got."""
-    gcode.write_models({"fake": provider(server, "model")})
-    server.say("Hello")
-    result = gcode.run("Say hi")
-    assert result.returncode == 0
-    # Print Mode says nothing about the files
-    assert result.stdout == "Hello\n"
-    assert result.stderr == ""
-    return server.requests[-1].body["system"]
 
 
 def test_model_gets_the_file_of_the_current_folder(gcode: Gcode, server: FakeServer):

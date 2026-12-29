@@ -1,16 +1,7 @@
 """Skill warnings and reloading in the TUI. The fake server plays the model."""
 
-from pathlib import Path
-
-from conftest import Gcode, OpenTui, read_session, session_path
+from conftest import Gcode, OpenTui, read_session, session_path, write_skill
 from fake_server import FakeServer
-
-
-def write_skill(folder: Path, text: str) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "SKILL.md"
-    path.write_text(text, encoding="utf-8")
-    return path
 
 
 async def test_broken_skill_warning_shows_at_start_without_reaching_the_model(

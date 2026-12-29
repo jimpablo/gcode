@@ -1,28 +1,8 @@
 """Check which Skills the model gets, and what happens when one is broken."""
 
-from pathlib import Path
-
 import pytest
-from conftest import Gcode, provider
+from conftest import Gcode, provider, system_prompt, write_skill
 from fake_server import FakeServer
-
-
-def write_skill(folder: Path, text: str) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "SKILL.md"
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def system_prompt(gcode: Gcode, server: FakeServer) -> str:
-    """Run gcode, and return the system prompt that the model got."""
-    gcode.write_models({"fake": provider(server, "model")})
-    server.say("Hello")
-    result = gcode.run("Say hi")
-    assert result.returncode == 0
-    assert result.stdout == "Hello\n"
-    assert result.stderr == ""
-    return server.requests[-1].body["system"]
 
 
 def test_model_gets_the_skill_of_the_current_folder(gcode: Gcode, server: FakeServer):
