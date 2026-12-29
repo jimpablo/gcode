@@ -15,18 +15,29 @@ class Picker(OptionList, can_focus=False):
         super().__init__(markup=False, compact=True)
         self.display = False
         self._on_pick: Callable[[int], None] = lambda index: None
+        self._on_tab: Callable[[int], None] | None = None
 
     @property
     def is_open(self) -> bool:
         return self.display
 
+    @property
+    def uses_tab(self) -> bool:
+        return self.is_open and self._on_tab is not None
+
     def open(
-        self, choices: Sequence[str], current: int, on_pick: Callable[[int], None]
+        self,
+        choices: Sequence[str],
+        current: int,
+        on_pick: Callable[[int], None],
+        on_tab: Callable[[int], None] | None = None,
     ) -> None:
-        """Show the choices, and call `on_pick` with the number of the picked one."""
+        """Show the choices, and call `on_pick` with the number of the picked one. When
+        the user takes it with Tab, call `on_tab` instead."""
         self.set_options(clean_text(choice) for choice in choices)
         self.highlighted = current
         self._on_pick = on_pick
+        self._on_tab = on_tab
         self.display = True
 
     def close(self) -> None:
@@ -37,3 +48,8 @@ class Picker(OptionList, can_focus=False):
         self.close()
         if self.highlighted is not None:
             self._on_pick(self.highlighted)
+
+    def action_tab(self) -> None:
+        self.close()
+        if self.highlighted is not None and self._on_tab is not None:
+            self._on_tab(self.highlighted)
