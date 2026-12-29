@@ -1,6 +1,7 @@
 """Finds and reads the Skills, where the user writes instructions for one kind of work."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +12,13 @@ from gcode.coding_agent.paths import project_folders
 # A YAML block at the start of SKILL.md, between two --- lines
 OPENING_FRONTMATTER = re.compile(r"^---[ \t]*\n")
 FRONTMATTER = re.compile(r"^---[ \t]*\n(.*?\n)?---[ \t]*(?:\n|$)", re.DOTALL)
+# "/skill:name", optionally followed by more text after a space or line break
+SKILL_MESSAGE = re.compile(r"^/skill:(\S+)(?:\s+(.*))?\Z", re.DOTALL)
+# What `expand_skill_message` writes into the message for the model and Session
+SKILL_BLOCK = re.compile(
+    r'^<skill name="([^"]+)" location="[^"]+">\n.*?\n</skill>(?:\n\n(.+))?\Z',
+    re.DOTALL,
+)
 
 
 class _SkipSkill(Exception):
@@ -44,6 +52,42 @@ def load_skills(cwd: Path) -> tuple[list[Skill], list[str]]:
                 seen_names.add(skill.name)
                 skills.append(skill)
     return skills, warnings
+
+
+def expand_skill_message(text: str, skills: Sequence[Skill]) -> str:
+    """Turn `/skill:name ...` into the Skill's text for the model, or leave it as is."""
+    match = SKILL_MESSAGE.match(text)
+    if match is None:
+        return text
+    name = match.group(1)
+    rest = (match.group(2) or "").strip()
+    skill = next((skill for skill in skills if skill.name == name), None)
+    if skill is None:
+        return text
+    try:
+        # Read now, so an edited file counts at once
+        raw = skill.path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return text
+    frontmatter = FRONTMATTER.match(raw)
+    body = raw[frontmatter.end() :] if frontmatter is not None else raw
+    body = body.strip()
+    block = (
+        f'<skill name="{skill.name}" location="{skill.path}">\n'
+        f"References are relative to {skill.path.parent}.\n\n"
+        f"{body}\n"
+        "</skill>"
+    )
+    return f"{block}\n\n{rest}" if rest else block
+
+
+def shorten_skill_message(text: str) -> str:
+    """Turn a saved Skill message back into `/skill:name ...` for the screen."""
+    match = SKILL_BLOCK.match(text)
+    if match is None:
+        return text
+    name, rest = match.group(1), match.group(2)
+    return f"/skill:{name} {rest}" if rest else f"/skill:{name}"
 
 
 def _skill_roots(cwd: Path) -> list[Path]:

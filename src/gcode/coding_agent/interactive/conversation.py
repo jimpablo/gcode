@@ -11,6 +11,7 @@ from gcode.ai.types import AssistantMessage, Message
 from gcode.coding_agent.interactive.clean_text import clean_text
 from gcode.coding_agent.interactive.tool_box import ToolBox
 from gcode.coding_agent.model_config import CUT_OFF_HINT
+from gcode.coding_agent.skills import shorten_skill_message
 from gcode.coding_agent.types import ToolDefinition
 
 
@@ -81,7 +82,8 @@ class Conversation(VerticalScroll, can_focus=False):
                 self._mark_interrupted_tools()
             match message.role:
                 case "user":
-                    await self.mount(_line(f"> {message.content}", "user"))
+                    shown = shorten_skill_message(message.content)
+                    await self.mount(_line(f"> {shown}", "user"))
                 case "assistant":
                     widgets = self._make_widgets(message)
                     self._unfinished = [w for w in widgets if isinstance(w, ToolBox)]

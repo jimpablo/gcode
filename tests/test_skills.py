@@ -1,7 +1,7 @@
 """Check which Skills the model gets, and what happens when one is broken."""
 
 import pytest
-from conftest import Gcode, provider, system_prompt, write_skill
+from conftest import Gcode, asked, provider, read_session, system_prompt, write_skill
 from fake_server import FakeServer
 
 
@@ -309,3 +309,105 @@ def test_starting_in_home_warns_only_once_for_a_broken_skill(
     assert result.returncode == 0
     assert result.stdout == "Hello\n"
     assert result.stderr == f"Warning: Skipped {broken}: it has no description\n"
+
+
+@pytest.mark.parametrize(
+    ("typed", "extra"),
+    [
+        ("/skill:release-notes for v0.2", "\n\nfor v0.2"),
+        ("/skill:release-notes", ""),
+        (
+            "/skill:release-notes\nfor v0.2\ninclude fixes",
+            "\n\nfor v0.2\ninclude fixes",
+        ),
+    ],
+)
+def test_skill_command_sends_skill_text_in_print_mode(
+    gcode: Gcode, server: FakeServer, typed: str, extra: str
+):
+    skill = write_skill(
+        gcode.home / ".agents" / "skills" / "release-notes",
+        """---
+name: release-notes
+description: Write release notes from the git log.
+disable-model-invocation: true
+---
+
+Read git log and write release notes.
+""",
+    )
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Notes ready.")
+
+    result = gcode.run(typed)
+
+    expected = (
+        f'<skill name="release-notes" location="{skill}">\n'
+        f"References are relative to {skill.parent}.\n\n"
+        "Read git log and write release notes.\n"
+        f"</skill>{extra}"
+    )
+    assert result.returncode == 0
+    assert result.stdout == "Notes ready.\n"
+    assert result.stderr == ""
+    assert asked(server) == [expected]
+    # Hidden Skill is still out of the system prompt
+    assert "available_skills" not in server.requests[-1].body["system"]
+    # The Session saves what the model got, and --continue works afterwards
+    messages = [line["message"] for line in read_session(gcode) if "message" in line]
+    assert messages[0] == {"role": "user", "content": expected}
+
+    server.say("Also v0.3.")
+    follow_up = gcode.run("--continue", "Add v0.3")
+    assert follow_up.returncode == 0
+    assert follow_up.stdout == "Also v0.3.\n"
+    assert asked(server) == [expected, "Add v0.3"]
+
+
+@pytest.mark.parametrize(
+    "typed",
+    ["/skill:missing for v0.2", "/skill:missing", "/skill:", "/skill: release-notes"],
+)
+def test_unknown_skill_command_goes_to_the_model_as_typed(
+    gcode: Gcode, server: FakeServer, typed: str
+):
+    write_skill(
+        gcode.home / ".agents" / "skills" / "release-notes",
+        "---\ndescription: Write release notes.\n---\n\nWrite them.\n",
+    )
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Okay.")
+
+    result = gcode.run(typed)
+
+    assert result.returncode == 0
+    assert result.stdout == "Okay.\n"
+    assert result.stderr == ""
+    assert asked(server) == [typed]
+
+
+def test_skill_command_loads_the_closest_skill_when_two_share_a_name(
+    gcode: Gcode, server: FakeServer
+):
+    write_skill(
+        gcode.home / ".agents" / "skills" / "release",
+        "---\ndescription: Personal.\n---\n\nPersonal body.\n",
+    )
+    closest = write_skill(
+        gcode.project / ".agents" / "skills" / "release",
+        "---\ndescription: Project.\ndisable-model-invocation: true\n---\n\nProject body.\n",
+    )
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Done.")
+
+    result = gcode.run("/skill:release")
+
+    assert result.returncode == 0
+    assert asked(server) == [
+        (
+            f'<skill name="release" location="{closest}">\n'
+            f"References are relative to {closest.parent}.\n\n"
+            "Project body.\n"
+            "</skill>"
+        )
+    ]

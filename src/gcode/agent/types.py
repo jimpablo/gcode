@@ -31,6 +31,9 @@ BeforeToolCall = Callable[[ToolCall], Awaitable[str | None]]
 # each Turn, and whatever it gets goes in.
 TakeSteeringMessage = Callable[[], UserMessage | None]
 
+# Turns a user's text into what goes into the conversation, right when it goes in.
+PrepareUserMessage = Callable[[str], str]
+
 
 class AgentTool(Tool):
     """A tool that the Agent layer can run.

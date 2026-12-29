@@ -63,7 +63,7 @@ Every tool that gcode uses gets a box: green when it worked, red when it failed.
 
 gcode follows the rules in your project's `AGENTS.md`, or in `CLAUDE.md` if there is no `AGENTS.md`. Rules for all your projects go in `~/.agents/AGENTS.md`.
 
-gcode also uses Skills: put `<folder>/SKILL.md` in `.agents/skills` in your project, or in `~/.agents/skills` for all your projects. To share a Skill that lives somewhere else, link its folder there: `ln -s /path/to/skill ~/.agents/skills/my-skill`.
+gcode also uses Skills: put `<folder>/SKILL.md` in `.agents/skills` in your project, or in `~/.agents/skills` for all your projects. To share a Skill that lives somewhere else, link its folder there: `ln -s /path/to/skill ~/.agents/skills/my-skill`. To load one by hand, type `/skill:name` (with or without more text), in a conversation or on the command line.
 
 gcode saves every conversation in `~/.gcode/sessions`, as a file that you can open in any editor. The file also holds what the tools read, so look for secrets in it before you share it. When a command prints too much for the model, all of it is kept in a folder beside that file.
 
