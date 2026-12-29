@@ -10,7 +10,8 @@ import time
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Any, Protocol
+from tempfile import TemporaryFile
+from typing import IO, Any, Protocol
 
 import pytest
 from fake_server import FakeServer
@@ -79,11 +80,15 @@ class Gcode:
         text = json.dumps({"providers": providers})
         (self.settings / "models.json").write_text(text, encoding="utf-8")
 
-    def start(self, *args: str) -> subprocess.Popen[str]:
+    def start(
+        self, *args: str, stdin: int | IO[bytes] = subprocess.DEVNULL
+    ) -> subprocess.Popen[str]:
+        # Never the stdin of the tests: gcode could wait forever for its end
         process = subprocess.Popen(
             [GCODE, *args],
             cwd=self.cwd,
             env=self.env,
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -92,8 +97,12 @@ class Gcode:
         self.processes.append(process)
         return process
 
-    def run(self, *args: str) -> subprocess.CompletedProcess[str]:
-        process = self.start(*args)
+    def run(self, *args: str, stdin: bytes = b"") -> subprocess.CompletedProcess[str]:
+        """Run gcode to its end. It reads `stdin` from a file, like gcode < file."""
+        with TemporaryFile() as file:
+            file.write(stdin)
+            file.seek(0)
+            process = self.start(*args, stdin=file)
         stdout, stderr = process.communicate(timeout=30)
         return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
