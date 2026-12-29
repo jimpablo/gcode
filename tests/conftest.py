@@ -34,9 +34,14 @@ WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finish
 
 class OpenTui(Protocol):
     def __call__(
-        self, prompt: str | None = None, *, go_on: bool = False
+        self,
+        prompt: str | None = None,
+        *,
+        go_on: bool = False,
+        model: str | None = None,
     ) -> AbstractAsyncContextManager[Tui]:
-        """Open the TUI like gcode "prompt". With `go_on`, do it like gcode -c."""
+        """Open the TUI like gcode "prompt". With `go_on`, do it like gcode -c, and with
+        `model` like gcode --model."""
         ...
 
 
@@ -289,12 +294,17 @@ def open_tui(
     gcode.write_models({"fake": provider(server, "model")})
 
     def open_it(
-        prompt: str | None = None, *, go_on: bool = False
+        prompt: str | None = None, *, go_on: bool = False, model: str | None = None
     ) -> AbstractAsyncContextManager[Tui]:
         start = SessionManager.continue_last if go_on else SessionManager
         manager = start(gcode.project, "interactive")
-        model = select_model(manager.last_model)
-        session = AgentSession(model, gcode.project, manager)
-        return run_tui(InteractiveMode(session, gcode.project, prompt))
+        session = AgentSession(
+            select_model(model or manager.last_model), gcode.project, manager
+        )
+        return run_tui(
+            InteractiveMode(
+                session, gcode.project, prompt, keeps_model=model is not None
+            )
+        )
 
     return open_it

@@ -122,7 +122,11 @@ def main() -> int:
                 run_interactive_mode,
             )
 
-            return asyncio.run(run_interactive_mode(session, cwd, prompt or None))
+            return asyncio.run(
+                run_interactive_mode(
+                    session, cwd, prompt or None, keeps_model=args.model is not None
+                )
+            )
         return asyncio.run(run_print_mode(session, prompt))
     except (ConfigError, SessionError) as error:
         print(f"Error: {error}", file=sys.stderr)

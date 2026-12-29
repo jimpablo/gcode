@@ -135,6 +135,42 @@ def test_opens_with_the_list_of_old_sessions(
     assert asked(server) == ["The old one", "Go on"]
 
 
+def test_model_option_wins_over_the_model_of_the_picked_session(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "small", "big", "other")})
+    save_session(gcode, server, "The old one", "Hello.", "--model", "fake/big")
+    server.say("Bye.")
+
+    terminal = Terminal(gcode, "-r", "--model", "fake/other")
+    terminal.wait_for("The old one")
+    terminal.press("\r")
+    terminal.wait_for("Hello.")
+    terminal.press("Go on\r")
+    terminal.wait_for("Bye.")
+    terminal.press("\x04")
+
+    assert terminal.wait_for_exit() == 0
+    assert asked(server) == ["The old one", "Go on"]
+    assert server.requests[-1].body["model"] == "other"
+
+
+async def test_model_option_only_counts_for_the_list_at_the_start(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "small", "big", "other")})
+    save_session(gcode, server, "The old one", "Hello.", "--model", "fake/big")
+
+    async with open_tui("/resume", model="fake/other") as tui:
+        await tui.wait_for("Enter to pick, Esc to leave")
+        await tui.press("enter")
+        await tui.wait_for("project   fake/other   2 tokens")
+        await tui.send("/resume")
+        await tui.wait_for("Enter to pick, Esc to leave")
+        await tui.press("enter")
+        await tui.wait_for("project   fake/big   2 tokens")
+
+
 def test_list_needs_an_old_session(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
 
