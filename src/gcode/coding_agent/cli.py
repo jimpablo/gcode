@@ -12,45 +12,46 @@ from gcode.coding_agent.model_config import ConfigError, list_models, select_mod
 from gcode.coding_agent.print_mode import run_print_mode
 from gcode.coding_agent.session_manager import SessionError, SessionManager
 
+USAGE = "Usage: gcode [options] [command] [prompt]\n"
+
+# One short line for each option. The details are in the README.
+HELP = f"""{USAGE}
+gcode - starts an interactive session by default, use -p/--print for
+non-interactive output
+
+Arguments:
+  prompt           Your prompt
+
+Options:
+  -p, --print      Print response and exit (useful for pipes)
+  -c, --continue   Continue the most recent conversation in this folder
+  --model <model>  Model for the current session (see "gcode models")
+  -v, --version    Output the version number
+  -h, --help       Display help
+
+Commands:
+  models           List your models
+"""
+
+
+class _Parser(argparse.ArgumentParser):
+    """Reads the arguments as usual, but shows our own help, without colors."""
+
+    def format_usage(self) -> str:
+        return USAGE
+
+    def format_help(self) -> str:
+        return HELP
+
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="gcode",
-        description="A minimal coding agent for your terminal.",
-        epilog='To see which models you can choose, run "gcode models".',
-    )
+    parser = _Parser(prog="gcode")
+    parser.add_argument("prompt", nargs="?")
+    parser.add_argument("-p", "--print", dest="print_mode", action="store_true")
+    parser.add_argument("-c", "--continue", dest="go_on", action="store_true")
+    parser.add_argument("--model")
     parser.add_argument(
-        "prompt",
-        nargs="?",
-        help="what you want gcode to do (default: open a conversation)",
-    )
-    parser.add_argument(
-        "-p",
-        "--print",
-        dest="print_mode",
-        action="store_true",
-        help="do one task, print the answer, and exit "
-        "(gcode also does this without a terminal, such as in a pipe)",
-    )
-    parser.add_argument(
-        "--model",
-        metavar="PROVIDER/MODEL",
-        help="a model from models.json (default: the first one listed; "
-        "with --continue, the last one used)",
-    )
-    parser.add_argument(
-        "-c",
-        "--continue",
-        dest="go_on",
-        action="store_true",
-        help="go on with the last conversation in this folder",
-    )
-    parser.add_argument(
-        "-v",
-        "--version",
-        action="version",
-        version=f"gcode {version('gcode')}",
-        help="show the version of gcode and exit",
+        "-v", "--version", action="version", version=f"gcode {version('gcode')}"
     )
     args = parser.parse_args()
 
