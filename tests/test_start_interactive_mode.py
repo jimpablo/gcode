@@ -124,6 +124,17 @@ def test_model_option_works_without_a_prompt(gcode: Gcode, server: FakeServer):
     assert server.requests[0].body["model"] == "second"
 
 
+def test_effort_option_works_in_a_conversation(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello.")
+
+    terminal = Terminal(gcode, "--effort", "high", "Say hi")
+    terminal.wait_for("fake/model   high")
+    terminal.wait_for("Hello.")
+
+    assert server.requests[0].body["output_config"] == {"effort": "high"}
+
+
 def test_config_error_comes_before_the_screen(gcode: Gcode):
     terminal = Terminal(gcode)
 

@@ -11,7 +11,7 @@ Api = Literal["anthropic-messages"]
 # "crashed" never comes from a model: a bug in gcode broke the Run
 StopReason = Literal["stop", "length", "toolUse", "error", "aborted", "crashed"]
 
-# How hard the model should think. Where it can also be None, the Provider decides.
+# How hard the model should think. None means that the Provider decides.
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 EFFORTS: tuple[Effort, ...] = get_args(Effort)
 

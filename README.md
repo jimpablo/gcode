@@ -53,7 +53,7 @@ You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--
 
 Without `--model`, gcode uses the first model in `models.json`, or with `-c` the last model of that conversation.
 
-Without `--effort`, the provider decides how hard the model thinks, or with `-c` the last effort of that conversation counts. Not every model takes every level: some providers answer with an error, and some just ignore it.
+Without `--effort`, the provider decides how hard the model thinks. With `-c`, the last effort of that conversation counts. Not every model takes every level: if a provider refuses one, gcode shows its error.
 
 gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 

@@ -117,8 +117,13 @@ async def test_effort_goes_on_with_the_picked_level(
         await tui.wait_for("project   fake/model   6 tokens")
         await say_hi(tui, server)
 
-    assert sent_efforts(server) == [None, {"effort": "high"}, {"effort": "xhigh"}, None]
-    assert saved_efforts(gcode) == [None, "high", "xhigh", None]
+    # Going back to the default counts too
+    server.say("Hello.")
+    assert gcode.run("-p", "-c", "Hi").returncode == 0
+
+    high, xhigh = {"effort": "high"}, {"effort": "xhigh"}
+    assert sent_efforts(server) == [None, high, xhigh, None, None]
+    assert saved_efforts(gcode) == [None, "high", "xhigh", None, None]
 
 
 async def test_model_and_new_keep_the_effort(
