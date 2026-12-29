@@ -35,35 +35,36 @@ Then set the key: `export DEEPSEEK_API_KEY="your-key"`.
 
 Start gcode in the directory where you want it to work:
 
-```sh
-gcode                                              # open a conversation
-gcode --continue                                   # open the last conversation here again
-gcode "Change Hi to Hello in hello.py"             # do one task and print the answer
-gcode --continue "Now run it"                      # do one more task in the last conversation here
-gcode --model deepseek/deepseek-flash "Run tests"  # pick a model
-gcode models                                       # list your models
-gcode -h                                           # show all options
-```
+| Command | What it does |
+| --- | --- |
+| `gcode` | Opens a conversation |
+| `gcode "fix the bug"` | Opens a conversation, and sends this first |
+| `gcode -p "fix the bug"` | Does one task, prints the answer, and exits |
+| `gcode -c` | Goes on with the last conversation in this folder |
+| `gcode --model deepseek/deepseek-flash` | Picks a model |
+| `gcode models` | Lists your models |
+| `gcode -v` | Shows the version |
+| `gcode -h` | Shows all options |
 
-In a conversation, `Enter` sends your message and `Shift+Enter` starts a new line (or `Ctrl+J`, if your terminal does not know `Shift+Enter`). `Esc` or `Ctrl+C` stops gcode while it works, and you can go on talking.
+You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
 
-You can also send a message while gcode works, such as "use tabs". Nothing is stopped: the message waits above the input, and goes in when the current reply and its tools are done. If gcode stops before that, the message comes back into the input.
+In a conversation, you can type these commands:
 
-Three commands work while gcode waits for you:
+| Command | What it does |
+| --- | --- |
+| `/new` | Starts an empty conversation, and reads your rules and Skills again |
+| `/resume` | Lists the old conversations of this folder, to go on with one and its model |
+| `/model` | Lists your models, to go on with another one |
+| `/quit` | Leaves gcode |
+| `/skill:name` | Loads a Skill by hand. You can add more text after it. This also works with `gcode -p` |
 
-- `/new` starts an empty conversation, so that an old topic does not confuse the model. gcode also reads your rules and Skills again.
-- `/resume` lists the old conversations of this folder, with their time and first message. The one you pick looks as it did before, and you go on with it and its model.
-- `/model` lists the models in `models.json`. The one you pick goes on with the same conversation.
+`Enter` sends your message, and `Shift+Enter` starts a new line (or `Ctrl+J`, if your terminal does not know `Shift+Enter`). `Esc` or `Ctrl+C` stops gcode while it works. `Ctrl+O` shows the full text of every tool, and hides it again. `Ctrl+D`, or `Ctrl+C` twice, leaves gcode while it waits for you. When you leave, also by closing the window, gcode first stops the command that is running and saves the conversation.
 
-To leave, type `/quit`. While gcode waits for you, `Ctrl+D` or `Ctrl+C` twice does the same. Before it leaves, also when you just close the window, gcode stops the command that is running and saves the conversation.
-
-Every tool that gcode uses gets a box: green when it worked, red when it failed. `Ctrl+O` opens all boxes to show the full text, and closes them again.
-
-`gcode --continue` opens the last conversation of this folder again. It looks as it did before, with every box, and you can go on where you stopped.
+You can also send a message while gcode works, such as "use tabs". It goes in when the current reply and its tools are done. If gcode stops before that, the message comes back into the input.
 
 gcode follows the rules in your project's `AGENTS.md`, or in `CLAUDE.md` if there is no `AGENTS.md`. Rules for all your projects go in `~/.agents/AGENTS.md`.
 
-gcode also uses Skills: put `<folder>/SKILL.md` in `.agents/skills` in your project, or in `~/.agents/skills` for all your projects. To share a Skill that lives somewhere else, link its folder there: `ln -s /path/to/skill ~/.agents/skills/my-skill`. To load one by hand, type `/skill:name` (with or without more text), in a conversation or on the command line.
+gcode also uses Skills: put `<folder>/SKILL.md` in `.agents/skills` in your project, or in `~/.agents/skills` for all your projects. To share a Skill that lives somewhere else, link its folder there: `ln -s /path/to/skill ~/.agents/skills/my-skill`.
 
 gcode saves every conversation in `~/.gcode/sessions`, as a file that you can open in any editor. The file also holds what the tools read, so look for secrets in it before you share it. When a command prints too much for the model, all of it is kept in a folder beside that file.
 

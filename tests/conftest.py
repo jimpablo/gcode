@@ -32,8 +32,10 @@ WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finish
 
 
 class OpenTui(Protocol):
-    def __call__(self, go_on: bool = False) -> AbstractAsyncContextManager[Tui]:
-        """Open the TUI. With `go_on`, do it like gcode --continue."""
+    def __call__(
+        self, prompt: str | None = None, *, go_on: bool = False
+    ) -> AbstractAsyncContextManager[Tui]:
+        """Open the TUI like gcode "prompt". With `go_on`, do it like gcode -c."""
         ...
 
 
@@ -257,11 +259,13 @@ def open_tui(
         monkeypatch.setenv(name, value)
     gcode.write_models({"fake": provider(server, "model")})
 
-    def open_it(go_on: bool = False) -> AbstractAsyncContextManager[Tui]:
+    def open_it(
+        prompt: str | None = None, *, go_on: bool = False
+    ) -> AbstractAsyncContextManager[Tui]:
         start = SessionManager.continue_last if go_on else SessionManager
         manager = start(gcode.project, "interactive")
         model = select_model(manager.last_model)
         session = AgentSession(model, gcode.project, manager)
-        return run_tui(InteractiveMode(session, gcode.project))
+        return run_tui(InteractiveMode(session, gcode.project, prompt))
 
     return open_it

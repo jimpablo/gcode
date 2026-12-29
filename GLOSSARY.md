@@ -31,6 +31,10 @@ _Avoid_: vendor, platform
 **Model**:
 One specific model from a **Provider**, together with the **Api** it uses.
 
+**Effort**:
+How hard a **Model** should think before it answers, in five levels from `low` to `max`. When the user picks none, the **Provider** decides.
+_Avoid_: thinking level, reasoning
+
 ### Running
 
 **Agent**:

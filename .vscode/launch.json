@@ -2,13 +2,13 @@
     "version": "0.2.0",
     "configurations": [
         {
-            // Same as running: gcode "<your prompt>"
+            // Same as running: gcode -p "<your prompt>"
             "name": "gcode: ask one question",
             "type": "debugpy",
             "request": "launch",
             "python": "${workspaceFolder}/.venv/bin/python",
             "program": "${workspaceFolder}/.venv/bin/gcode",
-            "args": ["${input:prompt}"],
+            "args": ["-p", "${input:prompt}"],
             "cwd": "${workspaceFolder}",
             "envFile": "${workspaceFolder}/.env",
             "console": "integratedTerminal",

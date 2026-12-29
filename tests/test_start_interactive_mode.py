@@ -1,9 +1,9 @@
-"""Start the real gcode command without a prompt. Most tests of the TUI are elsewhere."""
+"""Start the real gcode command in a terminal. Most tests of the TUI are elsewhere."""
 
 import subprocess
 
 import pytest
-from conftest import GCODE, Gcode, provider, read_session, session_path
+from conftest import GCODE, Gcode, asked, provider, read_session, session_path
 from fake_server import FakeServer
 from terminal import LEFT_FULL_SCREEN, Terminal
 
@@ -27,6 +27,63 @@ def test_gcode_alone_opens_a_conversation(gcode: Gcode, server: FakeServer):
     runs = [line for line in lines if line["type"] == "run_start"]
     assert [run["mode"] for run in runs] == ["interactive", "interactive"]
     assert lines[-1]["type"] == "run_end"
+
+
+def test_prompt_is_the_first_message_of_a_conversation(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello.")
+    server.say("Bye.")
+
+    terminal = Terminal(gcode, "Say hi")
+    terminal.wait_for("Hello.")
+    terminal.press("Say bye\r")
+    terminal.wait_for("Bye.")
+    terminal.press("\x04")
+
+    assert terminal.wait_for_exit() == 0
+    assert LEFT_FULL_SCREEN in terminal.output
+    assert asked(server) == ["Say hi", "Say bye"]
+
+
+@pytest.mark.parametrize("option", ["-p", "--print"])
+def test_print_option_opens_no_screen(gcode: Gcode, server: FakeServer, option: str):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello.")
+
+    terminal = Terminal(gcode, option, "Say hi")
+
+    assert terminal.wait_for_exit() == 0
+    assert terminal.output == "Hello.\r\n"
+    assert read_session(gcode)[1]["mode"] == "print"
+
+
+def test_print_option_goes_on_with_the_last_session(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello.")
+    gcode.run("Say hi")
+    server.say("Bye.")
+
+    terminal = Terminal(gcode, "-p", "-c", "Say bye")
+
+    assert terminal.wait_for_exit() == 0
+    assert terminal.output == "Bye.\r\n"
+    assert asked(server) == ["Say hi", "Say bye"]
+
+
+@pytest.mark.parametrize("missing", ["stdin", "stdout", "stderr"])
+def test_prompt_without_a_terminal_opens_no_screen(
+    gcode: Gcode, server: FakeServer, missing: str
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello.")
+
+    terminal = Terminal(gcode, "Say hi", without=missing)
+
+    assert terminal.wait_for_exit() == 0
+    assert terminal.output == ("" if missing == "stdout" else "Hello.\r\n")
+    assert read_session(gcode)[1]["mode"] == "print"
 
 
 def test_keys_count_in_the_order_they_were_pressed(gcode: Gcode, server: FakeServer):
@@ -92,6 +149,19 @@ def test_without_a_prompt_gcode_needs_a_terminal(
     assert "\x1b" not in terminal.output
 
 
+@pytest.mark.parametrize("args", [["-p"], ["-p", ""], [""], ["-c", " "]])
+def test_no_prompt_is_an_error_before_the_screen(
+    gcode: Gcode, server: FakeServer, args: list[str]
+):
+    gcode.write_models({"fake": provider(server, "model")})
+
+    terminal = Terminal(gcode, *args)
+
+    assert terminal.wait_for_exit() == 1
+    assert terminal.output.startswith("Error: There is no prompt.")
+    assert "\x1b" not in terminal.output
+
+
 def test_closed_stdin_is_no_terminal_either(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
 
@@ -104,7 +174,7 @@ def test_closed_stdin_is_no_terminal_either(gcode: Gcode, server: FakeServer):
     )
 
     assert result.returncode == 1
-    assert result.stderr == "Error: Without a prompt, gcode needs a terminal\n"
+    assert result.stderr.startswith("Error: There is no prompt.")
 
 
 @pytest.mark.parametrize("option", ["--continue", "-c"])
@@ -150,6 +220,23 @@ def test_continue_with_another_model(gcode: Gcode, server: FakeServer):
     terminal.wait_for("Bye.")
 
     assert server.requests[1].body["model"] == "third"
+
+
+def test_continue_with_a_prompt_and_another_model(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "first", "second")})
+    server.say("Hello.")
+    gcode.run("Say hi")
+    server.say("Bye.")
+
+    terminal = Terminal(gcode, "-c", "--model", "fake/second", "Say bye")
+    terminal.wait_for("Bye.")
+    terminal.press("\x04")
+
+    assert terminal.wait_for_exit() == 0
+    assert asked(server) == ["Say hi", "Say bye"]
+    assert server.requests[1].body["model"] == "second"
+    runs = [line for line in read_session(gcode) if line["type"] == "run_start"]
+    assert [run["mode"] for run in runs] == ["print", "interactive"]
 
 
 def test_session_that_cannot_be_opened_is_an_error_before_the_screen(
