@@ -9,6 +9,7 @@ import textwrap
 from importlib.metadata import version
 from pathlib import Path
 
+from gcode.ai.types import EFFORTS
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.model_config import ConfigError, list_models, select_model
 from gcode.coding_agent.print_mode import run_print_mode
@@ -24,17 +25,18 @@ DESCRIPTION = (
 # One short line for each option. The details are in the README.
 ARGUMENTS = """\
 Arguments:
-  prompt           Your prompt
+  prompt             Your prompt
 
 Options:
-  -p, --print      Print response and exit (useful for pipes)
-  -c, --continue   Continue the most recent conversation in this folder
-  --model <model>  Model for the current session (see "gcode models")
-  -v, --version    Output the version number
-  -h, --help       Display help
+  -p, --print        Print response and exit (useful for pipes)
+  -c, --continue     Continue the most recent conversation in this folder
+  --model <model>    Model for the current session (see "gcode models")
+  --effort <level>   Effort level (low, medium, high, xhigh, max)
+  -v, --version      Output the version number
+  -h, --help         Display help
 
 Commands:
-  models           List your models
+  models             List your models
 """
 
 
@@ -57,6 +59,7 @@ def main() -> int:
     parser.add_argument("-p", "--print", dest="print_mode", action="store_true")
     parser.add_argument("-c", "--continue", dest="go_on", action="store_true")
     parser.add_argument("--model")
+    parser.add_argument("--effort", choices=EFFORTS)
     parser.add_argument(
         "-v", "--version", action="version", version=f"gcode {version('gcode')}"
     )
@@ -96,7 +99,8 @@ def main() -> int:
             session_manager = SessionManager(cwd, mode)
         name = session_manager.last_model if args.model is None else args.model
         model = select_model(name)
-        session = AgentSession(model, cwd, session_manager)
+        effort = args.effort or session_manager.last_effort
+        session = AgentSession(model, effort, cwd, session_manager)
         if interactive:
             # Loaded only here, so that Print Mode starts as fast as before
             from gcode.coding_agent.interactive.interactive_mode import (

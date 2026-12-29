@@ -9,7 +9,7 @@ from pathlib import Path
 from gcode.agent.agent import Agent
 from gcode.agent.types import AgentEvent, AgentEventSink
 from gcode.ai.stream import stream
-from gcode.ai.types import Message, Model
+from gcode.ai.types import Effort, Message, Model
 from gcode.coding_agent.context_files import load_context_files
 from gcode.coding_agent.session_manager import SessionManager
 from gcode.coding_agent.skills import expand_skill_message, load_skills
@@ -22,10 +22,15 @@ from gcode.coding_agent.tools.write import create_write_tool
 
 class AgentSession:
     def __init__(
-        self, model: Model, cwd: Path, session_manager: SessionManager
+        self,
+        model: Model,
+        effort: Effort | None,
+        cwd: Path,
+        session_manager: SessionManager,
     ) -> None:
-        # Can be changed. The new Model counts from the next Run on.
+        # Both can be changed. The new one counts from the next Run on.
         self.model = model
+        self.effort = effort
         self._session_manager = session_manager
         self.tools = [
             create_read_tool(cwd),
@@ -75,8 +80,10 @@ class AgentSession:
         """
         if self._agent.steer(text):
             return
-        self._session_manager.start_run(self.model, self._system_prompt, self.tools)
-        await self._agent.prompt(text, self.model)
+        self._session_manager.start_run(
+            self.model, self.effort, self._system_prompt, self.tools
+        )
+        await self._agent.prompt(text, self.model, self.effort)
 
     def take_back_steering_messages(self) -> list[str]:
         """Return the messages that did not go in before their Run ended. Only once."""

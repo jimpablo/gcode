@@ -25,7 +25,7 @@ from typing import IO, Any, Literal, Self
 
 from pydantic import BaseModel, Field
 
-from gcode.ai.types import Message, Model, StopReason, Tool
+from gcode.ai.types import Effort, Message, Model, StopReason, Tool
 from gcode.coding_agent.git_info import GitInfo, read_gcode_commit, read_git_info
 from gcode.coding_agent.paths import gcode_home
 
@@ -76,6 +76,8 @@ class RunStartEntry(SessionEntry):
     provider: str
     model: str
     max_tokens: int
+    # None when the user picked none. A file from an older gcode does not have it.
+    effort: Effort | None = None
     gcode: GcodeInfo
     # The project that gcode works in. None outside a git project, or without git.
     git: GitInfo | None
@@ -143,6 +145,8 @@ class SessionManager:
         self.messages: list[Message] = []
         # The Model of the last Run, named like `select_model` takes it
         self.last_model: str | None = None
+        # The Effort of the last Run. None when it had none, or before the first Run.
+        self.last_effort: Effort | None = None
         self._context: tuple[str, list[SavedTool]] | None = None
         self._last_id: str | None = None
 
@@ -164,7 +168,11 @@ class SessionManager:
         return manager
 
     def start_run(
-        self, model: Model, system_prompt: str, tools: Sequence[Tool]
+        self,
+        model: Model,
+        effort: Effort | None,
+        system_prompt: str,
+        tools: Sequence[Tool],
     ) -> None:
         """Write down how the Run begins. The first Run creates the file."""
         gcode = GcodeInfo(version=version("gcode"), commit=read_gcode_commit())
@@ -181,6 +189,7 @@ class SessionManager:
                 provider=model.provider,
                 model=model.id,
                 max_tokens=model.max_tokens,
+                effort=effort,
                 gcode=gcode,
                 git=git,
             )
@@ -233,6 +242,7 @@ class SessionManager:
         match entry:
             case RunStartEntry():
                 self.last_model = f"{entry.provider}/{entry.model}"
+                self.last_effort = entry.effort
             case ContextEntry():
                 self._context = (entry.system_prompt, entry.tools)
             case MessageEntry():

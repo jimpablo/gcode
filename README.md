@@ -44,6 +44,7 @@ Start gcode in the directory where you want it to work:
 | `git diff \| gcode "review this"` | Gives gcode the output of another command, below your prompt |
 | `gcode -c` | Goes on with the last conversation in this folder |
 | `gcode --model deepseek/deepseek-flash` | Picks a model |
+| `gcode --effort high` | Says how hard the model should think: `low`, `medium`, `high`, `xhigh` or `max` |
 | `gcode models` | Lists your models |
 | `gcode -v` | Shows the version |
 | `gcode -h` | Shows all options |
@@ -52,6 +53,8 @@ You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--
 
 Without `--model`, gcode uses the first model in `models.json`, or with `-c` the last model of that conversation.
 
+Without `--effort`, the provider decides how hard the model thinks, or with `-c` the last effort of that conversation counts. Not every model takes every level: some providers answer with an error, and some just ignore it.
+
 gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 
 In a conversation, you can type these commands:
@@ -59,8 +62,9 @@ In a conversation, you can type these commands:
 | Command | What it does |
 | --- | --- |
 | `/new` | Starts an empty conversation, and reads your rules and Skills again |
-| `/resume` | Lists the old conversations of this folder, to go on with one and its model |
+| `/resume` | Lists the old conversations of this folder, to go on with one, its model and its effort |
 | `/model` | Lists your models, to go on with another one |
+| `/effort` | Lists the levels of effort, to go on with another one. `default` lets the provider decide |
 | `/quit` | Leaves gcode |
 | `/skill:name` | Loads a Skill by hand. You can add more text after it. This also works with `gcode -p` |
 

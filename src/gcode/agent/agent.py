@@ -17,7 +17,7 @@ from gcode.agent.types import (
     StreamFn,
     TurnEndEvent,
 )
-from gcode.ai.types import AssistantMessage, Message, Model, UserMessage
+from gcode.ai.types import AssistantMessage, Effort, Message, Model, UserMessage
 
 
 class Agent:
@@ -56,7 +56,9 @@ class Agent:
         """
         self._listeners.append(listener)
 
-    async def prompt(self, text: str, model: Model) -> None:
+    async def prompt(
+        self, text: str, model: Model, effort: Effort | None = None
+    ) -> None:
         """Carry out one Run. It ends with `agent_end`, even after a bug in the loop.
 
         There can only be one Run at a time.
@@ -66,7 +68,7 @@ class Agent:
         # The loop works in its own task, so that an abort stops nothing else. Begin
         # right now: a task that is cancelled before it has begun does nothing at all,
         # so the Run would not even report its end.
-        run = asyncio.create_task(self._run_loop(text, model), eager_start=True)
+        run = asyncio.create_task(self._run_loop(text, model, effort), eager_start=True)
         try:
             await asyncio.wait([run])
         finally:
@@ -103,7 +105,7 @@ class Agent:
             return None
         return self._make_user_message(self.steering_messages.pop(0))
 
-    async def _run_loop(self, text: str, model: Model) -> None:
+    async def _run_loop(self, text: str, model: Model, effort: Effort | None) -> None:
         # Set it here, so that even the first listener can abort the Run
         self._run = asyncio.current_task()
         self.is_running = True
@@ -113,6 +115,7 @@ class Agent:
                 # A copy, because the loop adds the new messages itself
                 list(self.messages),
                 model,
+                effort,
                 self._stream,
                 self._system_prompt,
                 self._tools,

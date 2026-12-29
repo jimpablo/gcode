@@ -19,7 +19,7 @@ from textual.widgets import Static
 
 from gcode.agent.types import AgentEvent, AutoRetryStartEvent
 from gcode.ai.stopwatch import Stopwatch
-from gcode.ai.types import Message
+from gcode.ai.types import EFFORTS, Effort, Message
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.interactive.clean_text import clean_line, clean_text
 from gcode.coding_agent.interactive.conversation import Conversation
@@ -137,6 +137,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
             "/new": self._start_new_session,
             "/resume": self._open_session_list,
             "/model": self._open_model_list,
+            "/effort": self._open_effort_list,
             "/quit": self.leave,
         }
         # One for each message that was sent. When it starts a Run, the task ends with the
@@ -264,10 +265,11 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._change_session(SessionManager(self._cwd, "interactive"))
 
     def _change_session(self, manager: SessionManager) -> None:
-        """Leave the current conversation for the one in `manager`. Keep the Model."""
+        """Leave this conversation for the one in `manager`. Keep Model and Effort."""
         # Only the old AgentSession has them, and the screen may be behind
         self._take_back_steering_messages()
-        self._open_session(AgentSession(self._session.model, self._cwd, manager))
+        old = self._session
+        self._open_session(AgentSession(old.model, old.effort, self._cwd, manager))
 
     def _open_session(self, session: AgentSession) -> None:
         """Go on with this AgentSession, and draw what it holds so far."""
@@ -300,6 +302,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
             self._show_error(str(error))
             return
         self._change_session(manager)
+        self._session.effort = manager.last_effort
         try:
             self._session.model = select_model(manager.last_model)
         except ConfigError as error:
@@ -324,6 +327,18 @@ class InteractiveMode(App[None], inherit_bindings=False):
             self._session.model = select_model(name)
         except ConfigError as error:
             self._show_error(str(error))
+        self._show_footer()
+
+    def _open_effort_list(self) -> None:
+        choices = (None, *EFFORTS)
+        self.query_one(Picker).open(
+            [effort or "default" for effort in choices],
+            choices.index(self._session.effort),
+            lambda index: self._change_effort(choices[index]),
+        )
+
+    def _change_effort(self, effort: Effort | None) -> None:
+        self._session.effort = effort
         self._show_footer()
 
     def _send(self, text: str) -> None:
@@ -443,14 +458,17 @@ class InteractiveMode(App[None], inherit_bindings=False):
         widget.display = bool(lines)
 
     def _show_footer(self) -> None:
-        """Show the folder, the Model, and the tokens of this Session."""
+        """Show the folder, the Model, any Effort, and the tokens of this Session."""
         tokens = sum(
             message.usage.total
             for message in self._session.messages
             if message.role == "assistant"
         )
-        text = f"{self._cwd.name}   {self._session.model.name}   {tokens:,} tokens"
-        self.query_one("#footer", Static).update(clean_text(text))
+        parts = [self._cwd.name, self._session.model.name]
+        if self._session.effort:
+            parts.append(self._session.effort)
+        parts.append(f"{tokens:,} tokens")
+        self.query_one("#footer", Static).update(clean_text("   ".join(parts)))
 
 
 def _describe(session: SessionInfo) -> str:

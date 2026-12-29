@@ -274,7 +274,7 @@ def open_tui(
         start = SessionManager.continue_last if go_on else SessionManager
         manager = start(gcode.project, "interactive")
         model = select_model(manager.last_model)
-        session = AgentSession(model, gcode.project, manager)
+        session = AgentSession(model, manager.last_effort, gcode.project, manager)
         return run_tui(InteractiveMode(session, gcode.project, prompt))
 
     return open_it

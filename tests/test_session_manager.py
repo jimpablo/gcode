@@ -84,6 +84,7 @@ def test_saves_every_step_of_a_run(gcode: Gcode, server: FakeServer):
         "provider": "fake",
         "model": "team/model",
         "max_tokens": 16384,
+        "effort": None,
         "gcode": {"version": "0.1.0", "commit": git(CHECKOUT, "rev-parse", "HEAD")},
         # The tests run in a temporary folder, outside any git project
         "git": None,
@@ -395,7 +396,7 @@ BROKEN_GCODE = """
 import sys
 from gcode.coding_agent import agent_session, cli
 
-async def broken_stream(model, context):
+async def broken_stream(model, context, effort):
     raise KeyError("oops")
     yield
 
