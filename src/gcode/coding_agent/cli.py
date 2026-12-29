@@ -35,7 +35,7 @@ Commands:
 
 
 class _Parser(argparse.ArgumentParser):
-    """Reads the arguments as usual, but shows our own help, without colors."""
+    """Reads the arguments as usual, but shows our own help."""
 
     def format_usage(self) -> str:
         return USAGE
@@ -45,7 +45,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main() -> int:
-    parser = _Parser(prog="gcode")
+    parser = _Parser(prog="gcode", color=False)
     parser.add_argument("prompt", nargs="?")
     parser.add_argument("-p", "--print", dest="print_mode", action="store_true")
     parser.add_argument("-c", "--continue", dest="go_on", action="store_true")
