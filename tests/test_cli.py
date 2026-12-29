@@ -3,14 +3,57 @@
 import pytest
 from conftest import Gcode, asked, provider, read_session
 from fake_server import FakeServer
+from terminal import Terminal
+
+HELP = """\
+Usage: gcode [options] [command] [prompt]
+
+gcode - starts an interactive session by default, use -p/--print for
+non-interactive output
+
+Arguments:
+  prompt           Your prompt
+
+Options:
+  -p, --print      Print response and exit (useful for pipes)
+  -c, --continue   Continue the most recent conversation in this folder
+  --model <model>  Model for the current session (see "gcode models")
+  -v, --version    Output the version number
+  -h, --help       Display help
+
+Commands:
+  models           List your models
+"""
 
 
-def test_help_shows_usage(gcode: Gcode):
-    result = gcode.run("--help")
+@pytest.mark.parametrize("option", ["-h", "--help"])
+def test_shows_its_help(gcode: Gcode, option: str):
+    result = gcode.run(option)
 
     assert result.returncode == 0
-    assert "usage: gcode" in result.stdout
-    assert "gcode models" in result.stdout
+    assert result.stdout == HELP
+    assert result.stderr == ""
+
+
+def test_help_fits_the_terminal_and_has_no_colors(gcode: Gcode):
+    # This terminal has 100 columns. Without a terminal, gcode takes 80.
+    terminal = Terminal(gcode, "--help")
+
+    assert terminal.wait_for_exit() == 0
+    one_line = HELP.replace(
+        "--print for\nnon-interactive", "--print for non-interactive"
+    )
+    assert terminal.output == one_line.replace("\n", "\r\n")
+
+
+def test_wrong_option_shows_the_short_usage_without_colors(gcode: Gcode):
+    terminal = Terminal(gcode, "--nope")
+
+    assert terminal.wait_for_exit() == 2
+    assert terminal.output == (
+        "Usage: gcode [options] [command] [prompt]\r\n"
+        "gcode: error: unrecognized arguments: --nope\r\n"
+    )
 
 
 @pytest.mark.parametrize("option", ["-v", "--version"])
