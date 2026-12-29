@@ -27,6 +27,9 @@ async def run_print_mode(session: AgentSession, prompt: str) -> int:
         if signal.getsignal(number) != signal.SIG_IGN:
             asyncio.get_running_loop().add_signal_handler(number, stop, number)
 
+    for warning in session.warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+
     await session.prompt(prompt)
     # A Run always ends with a reply, also after an abort or a crash
     reply = session.messages[-1]

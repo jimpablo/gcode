@@ -118,6 +118,25 @@ def write_lines(path: Path, lines: list[dict[str, Any]]) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def write_skill(folder: Path, text: str) -> Path:
+    """Create a Skill folder with this SKILL.md, and return the file's path."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "SKILL.md"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def system_prompt(gcode: Gcode, server: FakeServer) -> str:
+    """Run gcode, and return the system prompt that the model got."""
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello")
+    result = gcode.run("Say hi")
+    assert result.returncode == 0
+    assert result.stdout == "Hello\n"
+    assert result.stderr == ""
+    return server.requests[-1].body["system"]
+
+
 def asked(server: FakeServer) -> list[str]:
     """Return what the user has said, as the model got it in the last request."""
     messages = server.requests[-1].body["messages"]
@@ -161,6 +180,14 @@ def kill_while_a_command_runs(gcode: Gcode, server: FakeServer) -> Path:
     process.communicate(timeout=20)
     os.kill(int(started.read_text(encoding="utf-8")), signal.SIGKILL)
     return started
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Give every test a home folder of its own, so real files in ~ never leak in."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
 
 
 @pytest.fixture

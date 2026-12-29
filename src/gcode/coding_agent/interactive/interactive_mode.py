@@ -9,6 +9,7 @@ import functools
 import math
 import re
 import signal
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -41,6 +42,14 @@ WAITING = "Waiting for the model"
 COMMAND = re.compile(r"/[^/\s]*")
 
 
+@dataclass(frozen=True)
+class _OpenedSession:
+    """What to draw when a Session opens: its old messages, and any warnings below."""
+
+    messages: list[Message]
+    warnings: list[str]
+
+
 async def run_interactive_mode(session: AgentSession, cwd: Path) -> int:
     """Hold the conversation until the user quits. Return the exit code."""
     app = InteractiveMode(session, cwd)
@@ -65,8 +74,9 @@ class InteractiveMode(App[None], inherit_bindings=False):
     .tool { height: auto; background: #33332a; padding: 1; margin-bottom: 1; }
     .tool.worked { background: #283228; }
     .tool.failed { background: #3c2828; }
-    .note, .error { padding: 0 1; margin-bottom: 1; }
+    .note, .warning, .error { padding: 0 1; margin-bottom: 1; }
     .note { color: #888888; }
+    .warning { color: orange; }
     .error { color: #ff6b6b; }
     #status {
         height: 1;
@@ -109,8 +119,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
         super().__init__()
         self._cwd = cwd
         # What the screen still has to draw. A text is an error to show to the user, and
-        # a list is a conversation that takes the place of the one on the screen.
-        self._events: asyncio.Queue[AgentEvent | list[Message] | Exception | str]
+        # _OpenedSession takes the place of the conversation on the screen.
+        self._events: asyncio.Queue[AgentEvent | _OpenedSession | Exception | str]
         self._events = asyncio.Queue()
         self._open_session(session)
         self._commands = {
@@ -250,7 +260,9 @@ class InteractiveMode(App[None], inherit_bindings=False):
         session.subscribe(self._events.put_nowait)
         # The queue may still hold the end of the conversation before. This comes after
         # it. A copy, or the messages of the next Run could be drawn twice.
-        self._events.put_nowait(list(session.messages))
+        self._events.put_nowait(
+            _OpenedSession(list(session.messages), list(session.warnings))
+        )
 
     def _open_session_list(self) -> None:
         try:
@@ -326,10 +338,10 @@ class InteractiveMode(App[None], inherit_bindings=False):
         while True:
             await self._draw(await self._events.get())
 
-    async def _draw(self, event: AgentEvent | list[Message] | Exception | str) -> None:
+    async def _draw(self, event: AgentEvent | _OpenedSession | Exception | str) -> None:
         conversation = self.query_one(Conversation)
-        if isinstance(event, list):
-            await conversation.show(event)
+        if isinstance(event, _OpenedSession):
+            await conversation.show(event.messages, event.warnings)
             self._show_footer()
             return
         if isinstance(event, SessionError):

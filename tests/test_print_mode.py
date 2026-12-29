@@ -115,6 +115,8 @@ import asyncio, sys
 from gcode.coding_agent.print_mode import run_print_mode
 
 class StuckSession:
+    warnings = ()
+
     def abort(self):
         print("asked to stop", flush=True)
 
