@@ -17,6 +17,7 @@ Arguments:
 Options:
   -p, --print        Print response and exit (useful for pipes)
   -c, --continue     Continue the most recent conversation in this folder
+  -r, --resume [id]  Resume a conversation by ID, or pick one from a list
   --model <model>    Model for the current session (see "gcode models")
   --effort <level>   Effort level (low, medium, high, xhigh, max)
   -v, --version      Output the version number

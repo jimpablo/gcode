@@ -43,15 +43,19 @@ Start gcode in the directory where you want it to work:
 | `gcode < task.txt` | Takes the prompt from a file |
 | `git diff \| gcode "review this"` | Gives gcode the output of another command, below your prompt |
 | `gcode -c` | Goes on with the last conversation in this folder |
+| `gcode -r` | Lists the old conversations of this folder, to go on with one |
+| `gcode -r af67620e` | Goes on with the conversation that has this ID |
 | `gcode --model deepseek/deepseek-flash` | Picks a model |
 | `gcode --effort high` | Says how hard the model should think: `low`, `medium`, `high`, `xhigh` or `max` |
 | `gcode models` | Lists your models |
 | `gcode -v` | Shows the version |
 | `gcode -h` | Shows all options |
 
-You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
+You can combine most of them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--resume`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
 
-Without `--model`, gcode uses the first model in `models.json`, or with `-c` the last model of that conversation.
+Without `--model`, gcode uses the first model in `models.json`, or with `-c` or `-r` the last model of that conversation.
+
+When you leave a conversation, gcode prints the command that opens it again, such as `gcode --resume af67620e`. `-r` needs the ID when you add a prompt or use `-p`.
 
 Without `--effort`, the provider decides how hard the model thinks. With `-c`, the last effort of that conversation counts. Not every model takes every level: if a provider refuses one, gcode shows its error.
 

@@ -13,7 +13,11 @@ from gcode.ai.types import EFFORTS
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.model_config import ConfigError, list_models, select_model
 from gcode.coding_agent.print_mode import run_print_mode
-from gcode.coding_agent.session_manager import SessionError, SessionManager
+from gcode.coding_agent.session_manager import (
+    SessionError,
+    SessionManager,
+    list_sessions,
+)
 
 USAGE = "Usage: gcode [options] [command] [prompt]\n"
 
@@ -30,6 +34,7 @@ Arguments:
 Options:
   -p, --print        Print response and exit (useful for pipes)
   -c, --continue     Continue the most recent conversation in this folder
+  -r, --resume [id]  Resume a conversation by ID, or pick one from a list
   --model <model>    Model for the current session (see "gcode models")
   --effort <level>   Effort level (low, medium, high, xhigh, max)
   -v, --version      Output the version number
@@ -57,7 +62,10 @@ def main() -> int:
     parser = _Parser(prog="gcode", color=False)
     parser.add_argument("prompt", nargs="?")
     parser.add_argument("-p", "--print", dest="print_mode", action="store_true")
-    parser.add_argument("-c", "--continue", dest="go_on", action="store_true")
+    old_session = parser.add_mutually_exclusive_group()
+    old_session.add_argument("-c", "--continue", dest="go_on", action="store_true")
+    # Without an ID it is True. An empty text is a wrong ID, such as from a script.
+    old_session.add_argument("-r", "--resume", nargs="?", const=True)
     parser.add_argument("--model")
     parser.add_argument("--effort", choices=EFFORTS)
     parser.add_argument(
@@ -71,6 +79,10 @@ def main() -> int:
     # A stream that the shell has closed is None
     in_terminal = all(stream and stream.isatty() for stream in streams)
     interactive = in_terminal and not args.print_mode
+
+    opens_list = args.resume is True
+    if opens_list and (args.prompt is not None or not interactive):
+        parser.error("-r needs an ID with -p, with a prompt, or without a terminal")
 
     try:
         # Only this one word is a command. "models?" is a prompt like any other.
@@ -92,9 +104,16 @@ def main() -> int:
             )
             return 1
         cwd = Path.cwd()
+        if opens_list:
+            # Without an old conversation, this is an error before the screen opens
+            list_sessions(cwd)
+            # A new conversation that begins as if the user typed this
+            prompt = "/resume"
         mode = "interactive" if interactive else "print"
         if args.go_on:
             session_manager = SessionManager.continue_last(cwd, mode)
+        elif isinstance(args.resume, str):
+            session_manager = SessionManager.continue_by_id(args.resume, cwd, mode)
         else:
             session_manager = SessionManager(cwd, mode)
         name = session_manager.last_model if args.model is None else args.model
@@ -107,7 +126,11 @@ def main() -> int:
                 run_interactive_mode,
             )
 
-            return asyncio.run(run_interactive_mode(session, cwd, prompt or None))
+            return asyncio.run(
+                run_interactive_mode(
+                    session, cwd, prompt or None, keeps_model=args.model is not None
+                )
+            )
         return asyncio.run(run_print_mode(session, prompt))
     except (ConfigError, SessionError) as error:
         print(f"Error: {error}", file=sys.stderr)

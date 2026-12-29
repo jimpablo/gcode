@@ -15,6 +15,7 @@ from conftest import (
     provider,
     read_lines,
     read_session,
+    save_session,
     session_path,
     write_lines,
 )
@@ -22,17 +23,6 @@ from fake_server import FakeServer
 from tui import Tui
 
 HINT = "Up and Down to choose, Enter to pick, Esc to leave"
-
-
-def save_session(
-    gcode: Gcode, server: FakeServer, prompt: str, reply: str = "Hello.", *options: str
-) -> Path:
-    """Do one Run in Print Mode, and return the file of its new Session."""
-    before = set(gcode.settings.glob("sessions/*/*.jsonl"))
-    server.say(reply)
-    assert gcode.run(*options, prompt).returncode == 0
-    (path,) = set(gcode.settings.glob("sessions/*/*.jsonl")) - before
-    return path
 
 
 def set_time(path: Path, time: datetime) -> None:

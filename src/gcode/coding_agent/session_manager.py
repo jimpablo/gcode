@@ -159,6 +159,16 @@ class SessionManager:
         return cls.open(last.path, cwd, mode)
 
     @classmethod
+    def continue_by_id(cls, session_id: str, cwd: Path, mode: Mode) -> Self:
+        """Go on with the Session of `cwd` that has exactly this ID."""
+        for session in find_sessions(cwd):
+            if _read_id(session.path) == session_id:
+                return cls.open(session.path, cwd, mode)
+        raise SessionError(
+            f'There is no conversation with the ID "{session_id}" in {cwd}'
+        )
+
+    @classmethod
     def open(cls, path: Path, cwd: Path, mode: Mode) -> Self:
         """Go on with the Session in this file. It has to be one of `cwd`."""
         manager = cls(cwd, mode)
@@ -166,6 +176,12 @@ class SessionManager:
         for entry in _read_entries(path):
             manager._remember(entry)
         return manager
+
+    @property
+    def session_id(self) -> str | None:
+        """What `continue_by_id` takes. None before the first message is saved: a file
+        without one does not count as a Session, see `find_sessions`."""
+        return _read_id(self._path) if self._path and self.messages else None
 
     def start_run(
         self,
@@ -259,6 +275,14 @@ def find_sessions(cwd: Path) -> Iterator[SessionInfo]:
             yield info
 
 
+def list_sessions(cwd: Path) -> list[SessionInfo]:
+    """Find all Sessions of `cwd` for a list to pick from. Without any, raise an error."""
+    sessions = list(find_sessions(cwd))
+    if not sessions:
+        raise SessionError(f"There is no conversation to go back to in {cwd}")
+    return sessions
+
+
 def _read_start(path: Path, cwd: Path) -> SessionInfo | None:
     """Read a file up to its first message.
 
@@ -332,6 +356,11 @@ def _session_folder(cwd: Path) -> Path:
     """
     name = str(cwd).removeprefix("/").replace("/", "-")
     return gcode_home() / "sessions" / f"--{name}--"
+
+
+def _read_id(path: Path) -> str:
+    """Read the ID from the name of the file, see _create_file."""
+    return path.stem.rpartition("_")[2]
 
 
 def _create_file(cwd: Path) -> Path:
