@@ -46,7 +46,7 @@ Start gcode in the directory where you want it to work:
 | `gcode -v` | Shows the version |
 | `gcode -h` | Shows all options |
 
-You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--version` and `--help`. Without a terminal, such as in a script or a pipe, gcode does the same as with `-p`.
+You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
 
 In a conversation, you can type these commands:
 
@@ -58,7 +58,7 @@ In a conversation, you can type these commands:
 | `/quit` | Leaves gcode |
 | `/skill:name` | Loads a Skill by hand. You can add more text after it. This also works with `gcode -p` |
 
-`Enter` sends your message, and `Shift+Enter` starts a new line (or `Ctrl+J`, if your terminal does not know `Shift+Enter`). `Esc` or `Ctrl+C` stops gcode while it works. `Ctrl+O` shows the full text of every tool, and hides it again. `Ctrl+D`, or `Ctrl+C` twice, leaves gcode while it waits for you.
+`Enter` sends your message, and `Shift+Enter` starts a new line (or `Ctrl+J`, if your terminal does not know `Shift+Enter`). `Esc` or `Ctrl+C` stops gcode while it works. `Ctrl+O` shows the full text of every tool, and hides it again. `Ctrl+D`, or `Ctrl+C` twice, leaves gcode while it waits for you. When you leave, also by closing the window, gcode first stops the command that is running and saves the conversation.
 
 You can also send a message while gcode works, such as "use tabs". It goes in when the current reply and its tools are done. If gcode stops before that, the message comes back into the input.
 

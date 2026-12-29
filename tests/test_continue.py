@@ -48,7 +48,7 @@ def test_model_knows_the_conversation_so_far(gcode: Gcode, server: FakeServer):
     server.say("Yes.")
     result = gcode.run("--continue", "Are you sure?")
     server.say("Bye.")
-    gcode.run("-p", "-c", "Thanks")
+    gcode.run("-c", "Thanks")
 
     assert result.returncode == 0
     assert result.stdout == "Yes.\n"

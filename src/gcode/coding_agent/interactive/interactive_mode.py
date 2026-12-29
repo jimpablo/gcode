@@ -123,9 +123,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
     #footer { height: 1; padding: 0 2; color: #888888; }
     """
 
-    def __init__(
-        self, session: AgentSession, cwd: Path, prompt: str | None = None
-    ) -> None:
+    def __init__(self, session: AgentSession, cwd: Path, prompt: str | None) -> None:
         """`prompt` is the first message, from the command line."""
         super().__init__()
         self._cwd = cwd

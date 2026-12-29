@@ -59,6 +59,19 @@ def test_print_option_opens_no_screen(gcode: Gcode, server: FakeServer, option: 
     assert read_session(gcode)[1]["mode"] == "print"
 
 
+def test_print_option_goes_on_with_the_last_session(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello.")
+    gcode.run("Say hi")
+    server.say("Bye.")
+
+    terminal = Terminal(gcode, "-p", "-c", "Say bye")
+
+    assert terminal.wait_for_exit() == 0
+    assert terminal.output == "Bye.\r\n"
+    assert asked(server) == ["Say hi", "Say bye"]
+
+
 @pytest.mark.parametrize("missing", ["stdin", "stdout", "stderr"])
 def test_prompt_without_a_terminal_opens_no_screen(
     gcode: Gcode, server: FakeServer, missing: str

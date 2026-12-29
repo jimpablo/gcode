@@ -22,7 +22,7 @@ def main() -> int:
     parser.add_argument(
         "prompt",
         nargs="?",
-        help="what you want gcode to do (default: open an empty conversation)",
+        help="what you want gcode to do (default: open a conversation)",
     )
     parser.add_argument(
         "-p",
@@ -30,7 +30,7 @@ def main() -> int:
         dest="print_mode",
         action="store_true",
         help="do one task, print the answer, and exit "
-        "(gcode also does this when it has no terminal)",
+        "(gcode also does this without a terminal, such as in a pipe)",
     )
     parser.add_argument(
         "--model",
@@ -58,7 +58,8 @@ def main() -> int:
         print(f"gcode {version('gcode')}" + (f" ({commit[:7]})" if commit else ""))
         return 0
 
-    # Textual reads the keys from stdin, and draws on stderr
+    # Textual reads the keys from stdin, and draws on stderr. Whoever takes stdout, such
+    # as $(gcode "..."), wants only the answer.
     streams = (sys.stdin, sys.stdout, sys.stderr)
     # A stream that the shell has closed is None
     in_terminal = all(stream and stream.isatty() for stream in streams)
@@ -72,8 +73,9 @@ def main() -> int:
             return 0
         # Only a conversation can start without a prompt. A blank one is a mistake, such
         # as an empty variable in a script.
-        starts_empty = interactive and args.prompt is None
-        if not starts_empty and not (args.prompt or "").strip():
+        missing = args.prompt is None and not interactive
+        blank = args.prompt is not None and not args.prompt.strip()
+        if missing or blank:
             print(
                 "Error: There is no prompt. "
                 'To open a conversation, run "gcode" in a terminal',
