@@ -56,9 +56,11 @@ class _OpenedSession:
     warnings: list[str]
 
 
-async def run_interactive_mode(session: AgentSession, cwd: Path) -> int:
+async def run_interactive_mode(
+    session: AgentSession, cwd: Path, prompt: str | None
+) -> int:
     """Hold the conversation until the user quits. Return the exit code."""
-    app = InteractiveMode(session, cwd)
+    app = InteractiveMode(session, cwd, prompt)
     # Another program that wants gcode to end, and a closed terminal window
     for number in (signal.SIGTERM, signal.SIGHUP):
         # Programs usually return this number after a signal
@@ -121,9 +123,13 @@ class InteractiveMode(App[None], inherit_bindings=False):
     #footer { height: 1; padding: 0 2; color: #888888; }
     """
 
-    def __init__(self, session: AgentSession, cwd: Path) -> None:
+    def __init__(
+        self, session: AgentSession, cwd: Path, prompt: str | None = None
+    ) -> None:
+        """`prompt` is the first message, from the command line."""
         super().__init__()
         self._cwd = cwd
+        self._first_prompt = prompt
         # What the screen still has to draw. A text is an error to show to the user, and
         # _OpenedSession takes the place of the conversation on the screen.
         self._events: asyncio.Queue[AgentEvent | _OpenedSession | Exception | str]
@@ -156,11 +162,16 @@ class InteractiveMode(App[None], inherit_bindings=False):
         yield Static(id="footer", markup=False)
 
     def on_mount(self) -> None:
-        self.query_one(PromptInput).focus()
+        prompt_input = self.query_one(PromptInput)
+        prompt_input.focus()
         self.set_interval(0.1, self._show_status)
         self._show_steering_messages()
         self._show_footer()
         self._draw_events()
+        if self._first_prompt is not None:
+            # Do what happens when the user pastes it and presses Enter
+            prompt_input.insert(clean_text(self._first_prompt))
+            self._handle_key("enter")
 
     def leave(self, return_code: int = 0) -> None:
         # Drawing has to end first. From exit() on, Textual allows no new widgets, and

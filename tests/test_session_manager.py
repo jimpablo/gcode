@@ -14,7 +14,9 @@ from typing import Any
 
 import pytest
 from conftest import (
+    CHECKOUT,
     Gcode,
+    git,
     provider,
     read_session,
     session_path,
@@ -22,9 +24,6 @@ from conftest import (
     wait_for_text,
 )
 from fake_server import FakeServer
-
-# Where the gcode under test comes from
-CHECKOUT = Path(__file__).parents[1]
 
 
 def without_ids(line: dict[str, Any]) -> dict[str, Any]:
@@ -40,19 +39,6 @@ def without_times(message: dict[str, Any]) -> dict[str, Any]:
     """Leave out the times, which other tests look at."""
     times = ("started_at", "duration_ms", "time_to_first_token_ms")
     return {name: value for name, value in message.items() if name not in times}
-
-
-def git(folder: Path, *args: str) -> str:
-    """Run git without the user's own settings, and return what it prints."""
-    result = subprocess.run(
-        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
-        cwd=folder,
-        env={"HOME": str(folder)},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return result.stdout.strip()
 
 
 def test_saves_every_step_of_a_run(gcode: Gcode, server: FakeServer):

@@ -3,9 +3,11 @@
 import argparse
 import asyncio
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 from gcode.coding_agent.agent_session import AgentSession
+from gcode.coding_agent.git_info import read_gcode_commit
 from gcode.coding_agent.model_config import ConfigError, list_models, select_model
 from gcode.coding_agent.print_mode import run_print_mode
 from gcode.coding_agent.session_manager import SessionError, SessionManager
@@ -20,7 +22,15 @@ def main() -> int:
     parser.add_argument(
         "prompt",
         nargs="?",
-        help="what you want gcode to do (default: open a conversation)",
+        help="what you want gcode to do (default: open an empty conversation)",
+    )
+    parser.add_argument(
+        "-p",
+        "--print",
+        dest="print_mode",
+        action="store_true",
+        help="do one task, print the answer, and exit "
+        "(gcode also does this when it has no terminal)",
     )
     parser.add_argument(
         "--model",
@@ -35,20 +45,40 @@ def main() -> int:
         action="store_true",
         help="go on with the last conversation in this folder",
     )
+    parser.add_argument(
+        "-v",
+        "--version",
+        action="store_true",
+        help="show the version of gcode and exit",
+    )
     args = parser.parse_args()
-    interactive = args.prompt is None
+    if args.version:
+        # Not a "version" action of argparse: that would ask git at every start
+        commit = read_gcode_commit()
+        print(f"gcode {version('gcode')}" + (f" ({commit[:7]})" if commit else ""))
+        return 0
+
+    # Textual reads the keys from stdin, and draws on stderr
+    streams = (sys.stdin, sys.stdout, sys.stderr)
+    # A stream that the shell has closed is None
+    in_terminal = all(stream and stream.isatty() for stream in streams)
+    interactive = in_terminal and not args.print_mode
 
     try:
         # Only this one word is a command. "models?" is a prompt like any other.
-        if args.prompt == "models":
+        if args.prompt == "models" and not args.print_mode:
             for name in list_models():
                 print(name)
             return 0
-        # Textual reads the keys from stdin, and draws on stderr
-        streams = (sys.stdin, sys.stdout, sys.stderr)
-        # A stream that the shell has closed is None
-        if interactive and not all(stream and stream.isatty() for stream in streams):
-            print("Error: Without a prompt, gcode needs a terminal", file=sys.stderr)
+        # Only a conversation can start without a prompt. A blank one is a mistake, such
+        # as an empty variable in a script.
+        starts_empty = interactive and args.prompt is None
+        if not starts_empty and not (args.prompt or "").strip():
+            print(
+                "Error: There is no prompt. "
+                'To open a conversation, run "gcode" in a terminal',
+                file=sys.stderr,
+            )
             return 1
         cwd = Path.cwd()
         mode = "interactive" if interactive else "print"
@@ -65,7 +95,7 @@ def main() -> int:
                 run_interactive_mode,
             )
 
-            return asyncio.run(run_interactive_mode(session, cwd))
+            return asyncio.run(run_interactive_mode(session, cwd, args.prompt))
         return asyncio.run(run_print_mode(session, args.prompt))
     except (ConfigError, SessionError) as error:
         print(f"Error: {error}", file=sys.stderr)

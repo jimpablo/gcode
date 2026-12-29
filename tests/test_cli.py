@@ -1,6 +1,7 @@
 """Run the real gcode command like a user does, and check what the user sees."""
 
-from conftest import Gcode, provider
+import pytest
+from conftest import CHECKOUT, Gcode, asked, git, provider, read_session
 from fake_server import FakeServer
 
 
@@ -10,6 +11,29 @@ def test_help_shows_usage(gcode: Gcode):
     assert result.returncode == 0
     assert "usage: gcode" in result.stdout
     assert "gcode models" in result.stdout
+
+
+@pytest.mark.parametrize("option", ["-v", "--version"])
+def test_version_names_the_commit(gcode: Gcode, option: str):
+    commit = git(CHECKOUT, "rev-parse", "HEAD")
+
+    # There is no models.json
+    result = gcode.run(option)
+
+    assert result.returncode == 0
+    assert result.stdout == f"gcode 0.1.0 ({commit[:7]})\n"
+    assert result.stderr == ""
+
+
+def test_version_without_a_commit(gcode: Gcode):
+    # No git can be found here
+    gcode.env["PATH"] = str(gcode.home)
+
+    result = gcode.run("--version")
+
+    assert result.returncode == 0
+    assert result.stdout == "gcode 0.1.0\n"
+    assert result.stderr == ""
 
 
 def test_models_lists_every_model(gcode: Gcode, server: FakeServer):
@@ -55,3 +79,35 @@ def test_prompt_can_start_with_the_word_models(gcode: Gcode, server: FakeServer)
 
     assert result.returncode == 0
     assert result.stdout == "A list.\n"
+
+
+def test_models_is_a_prompt_with_the_print_option(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Which ones?")
+
+    result = gcode.run("-p", "models")
+
+    assert result.returncode == 0
+    assert result.stdout == "Which ones?\n"
+    assert asked(server) == ["models"]
+
+
+@pytest.mark.parametrize(
+    "args", [["-p"], ["-p", ""], [" \n\t"], ["--continue", ""], ["-p", "-c"]]
+)
+def test_no_prompt_is_an_error_and_never_reaches_the_model(
+    gcode: Gcode, server: FakeServer, args: list[str]
+):
+    gcode.write_models({"fake": provider(server, "model")})
+    server.say("Hello.")
+    gcode.run("Say hi")
+    before = read_session(gcode)
+
+    result = gcode.run(*args)
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.startswith("Error: There is no prompt.")
+    assert result.stderr.count("\n") == 1
+    assert len(server.requests) == 1
+    assert read_session(gcode) == before

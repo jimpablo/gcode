@@ -27,13 +27,18 @@ from gcode.coding_agent.session_manager import SessionManager
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
 
+# Where the gcode under test comes from
+CHECKOUT = Path(__file__).parents[1]
+
 # Runs until a test writes the file "go" in the project folder
 WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finished"
 
 
 class OpenTui(Protocol):
-    def __call__(self, go_on: bool = False) -> AbstractAsyncContextManager[Tui]:
-        """Open the TUI. With `go_on`, do it like gcode --continue."""
+    def __call__(
+        self, prompt: str | None = None, *, go_on: bool = False
+    ) -> AbstractAsyncContextManager[Tui]:
+        """Open the TUI like gcode "prompt". With `go_on`, do it like gcode -c."""
         ...
 
 
@@ -127,6 +132,19 @@ def write_skill(folder: Path, text: str) -> Path:
     path = folder / "SKILL.md"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def git(folder: Path, *args: str) -> str:
+    """Run git without the user's own settings, and return what it prints."""
+    result = subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+        cwd=folder,
+        env={"HOME": str(folder)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.strip()
 
 
 def system_prompt(gcode: Gcode, server: FakeServer) -> str:
@@ -257,11 +275,13 @@ def open_tui(
         monkeypatch.setenv(name, value)
     gcode.write_models({"fake": provider(server, "model")})
 
-    def open_it(go_on: bool = False) -> AbstractAsyncContextManager[Tui]:
+    def open_it(
+        prompt: str | None = None, *, go_on: bool = False
+    ) -> AbstractAsyncContextManager[Tui]:
         start = SessionManager.continue_last if go_on else SessionManager
         manager = start(gcode.project, "interactive")
         model = select_model(manager.last_model)
         session = AgentSession(model, gcode.project, manager)
-        return run_tui(InteractiveMode(session, gcode.project))
+        return run_tui(InteractiveMode(session, gcode.project, prompt))
 
     return open_it
