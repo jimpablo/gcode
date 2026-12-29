@@ -27,6 +27,9 @@ from gcode.coding_agent.session_manager import SessionManager
 # uv installs the gcode command in the same folder as python
 GCODE = Path(sys.executable).parent / "gcode"
 
+# Runs until a test writes the file "go" in the project folder
+WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finished"
+
 
 class OpenTui(Protocol):
     def __call__(self, go_on: bool = False) -> AbstractAsyncContextManager[Tui]:

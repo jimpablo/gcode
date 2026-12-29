@@ -12,11 +12,12 @@ from gcode.coding_agent.paths import project_folders
 # A YAML block at the start of SKILL.md, between two --- lines
 OPENING_FRONTMATTER = re.compile(r"^---[ \t]*\n")
 FRONTMATTER = re.compile(r"^---[ \t]*\n(.*?\n)?---[ \t]*(?:\n|$)", re.DOTALL)
+SKILL_PREFIX = "/skill:"
 # "/skill:name", optionally followed by more text after a space or line break
-SKILL_MESSAGE = re.compile(r"^/skill:(\S+)(?:\s+(.*))?\Z", re.DOTALL)
+SKILL_MESSAGE = re.compile(rf"^{SKILL_PREFIX}(\S+)(?:\s+(.*))?\Z", re.DOTALL)
 # What `expand_skill_message` writes into the message for the model and Session
 SKILL_BLOCK = re.compile(
-    r'^<skill name="([^"]+)" location="[^"]+">\n.*?\n</skill>(?:\n\n(.+))?\Z',
+    r'^<skill name="([^"]+)" location="[^\n]+">\n.*?\n</skill>(?:\n\n(.+))?\Z',
     re.DOTALL,
 )
 
@@ -82,12 +83,12 @@ def expand_skill_message(text: str, skills: Sequence[Skill]) -> str:
 
 
 def shorten_skill_message(text: str) -> str:
-    """Turn a saved Skill message back into `/skill:name ...` for the screen."""
+    """Turn an expanded Skill message back into `/skill:name ...` for the screen."""
     match = SKILL_BLOCK.match(text)
     if match is None:
         return text
     name, rest = match.group(1), match.group(2)
-    return f"/skill:{name} {rest}" if rest else f"/skill:{name}"
+    return f"{SKILL_PREFIX}{name} {rest}" if rest else f"{SKILL_PREFIX}{name}"
 
 
 def _skill_roots(cwd: Path) -> list[Path]:

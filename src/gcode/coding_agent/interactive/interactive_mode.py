@@ -32,15 +32,20 @@ from gcode.coding_agent.session_manager import (
     SessionManager,
     find_sessions,
 )
-from gcode.coding_agent.skills import shorten_skill_message
+from gcode.coding_agent.skills import SKILL_PREFIX, shorten_skill_message
 
 # Ctrl+C has to come twice within this time to quit
 QUIT_OFFER_MS = 2000
 
 WAITING = "Waiting for the model"
 
-# One word that starts with "/" and has no other "/". "/Users/me" goes to the model.
+# One word that starts with "/" and has no other "/". "/Users/me" and "/skill:..." go to
+# the model instead.
 COMMAND = re.compile(r"/[^/\s]*")
+
+
+def _is_command(text: str) -> bool:
+    return COMMAND.fullmatch(text) is not None and not text.startswith(SKILL_PREFIX)
 
 
 @dataclass(frozen=True)
@@ -183,7 +188,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 picker.close()
             case "enter":
                 text = prompt_input.text.strip()
-                if COMMAND.fullmatch(text) and not text.startswith("/skill:"):
+                if _is_command(text):
                     prompt_input.clear()
                     self._carry_out(text)
                 elif text:
@@ -234,7 +239,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     def _carry_out(self, command: str) -> None:
         if command not in self._commands:
-            names = ", ".join([*self._commands, "/skill:name"])
+            names = ", ".join([*self._commands, f"{SKILL_PREFIX}name"])
             self._show_error(f"Unknown command {command}. Commands: {names}")
         elif self._session.is_running and command != "/quit":
             self._show_error(f"Stop gcode with Esc first, then type {command} again")

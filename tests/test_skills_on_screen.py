@@ -2,11 +2,16 @@
 
 import threading
 
-from conftest import Gcode, OpenTui, asked, read_session, session_path, write_skill
+from conftest import (
+    WAIT_FOR_GO,
+    Gcode,
+    OpenTui,
+    asked,
+    read_session,
+    session_path,
+    write_skill,
+)
 from fake_server import FakeServer
-
-# Runs until the test writes the file "go"
-WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finished"
 
 
 async def test_broken_skill_warning_shows_at_start_without_reaching_the_model(
