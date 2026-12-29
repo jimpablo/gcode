@@ -175,7 +175,8 @@ class SessionManager:
 
     @property
     def session_id(self) -> str | None:
-        """What `continue_by_id` takes. None as long as there is nothing to go back to."""
+        """What `continue_by_id` takes. None before the first message is saved: a file
+        without one does not count as a Session, see `find_sessions`."""
         return _read_id(self._path) if self._path and self.messages else None
 
     def start_run(

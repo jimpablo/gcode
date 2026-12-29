@@ -14,7 +14,12 @@ from conftest import (
     session_path,
 )
 from fake_server import FakeServer
-from terminal import CODES, LEFT_FULL_SCREEN, Terminal
+from terminal import Terminal
+
+
+def session_id(path: Path) -> str:
+    """Read the ID of the Session in this file."""
+    return read_lines(path)[0]["id"]
 
 
 @pytest.mark.parametrize("option", ["-r", "--resume"])
@@ -25,10 +30,9 @@ def test_goes_on_with_the_session_of_this_id(
     old = save_session(gcode, server, "The old one", "Hello.", "--model", "fake/big")
     last = save_session(gcode, server, "The last one")
     last_bytes = last.read_bytes()
-    session_id = read_lines(old)[0]["id"]
     server.say("Bye.")
 
-    result = gcode.run("-p", option, session_id, "Go on")
+    result = gcode.run("-p", option, session_id(old), "Go on")
 
     assert result.returncode == 0
     assert result.stdout == "Bye.\n"
@@ -51,7 +55,7 @@ def test_needs_the_complete_id_of_a_session_of_this_folder(
     for name in ("work/shop", "work-shop"):
         gcode.cwd = gcode.project / name
         gcode.cwd.mkdir(parents=True)
-        ids.append(read_lines(save_session(gcode, server, "Say hi"))[0]["id"])
+        ids.append(session_id(save_session(gcode, server, "Say hi")))
     assert len(list(gcode.settings.glob("sessions/*"))) == 1
     other, own = ids
 
@@ -143,14 +147,7 @@ def test_list_needs_an_old_session(gcode: Gcode, server: FakeServer):
 
 def resume_hint(path: Path) -> str:
     """What gcode prints below the closed screen, as a terminal shows it."""
-    session_id = read_lines(path)[0]["id"]
-    return f"To resume this conversation:\r\ngcode -r {session_id}\r\n"
-
-
-def after_the_screen(terminal: Terminal) -> str:
-    """What gcode has written since it left the full screen, without the codes."""
-    _, after = terminal.output.split(LEFT_FULL_SCREEN)
-    return CODES.sub("", after)
+    return f"\r\nTo resume this session:\r\ngcode --resume {session_id(path)}\r\n"
 
 
 def test_opens_the_session_of_this_id_and_says_how_to_come_back(
@@ -161,7 +158,7 @@ def test_opens_the_session_of_this_id_and_says_how_to_come_back(
     save_session(gcode, server, "The last one")
     server.say("Bye.")
 
-    terminal = Terminal(gcode, "-r", read_lines(old)[0]["id"], "Go on")
+    terminal = Terminal(gcode, "-r", session_id(old), "Go on")
     terminal.wait_for("Hello.")
     terminal.wait_for("fake/big")
     terminal.wait_for("Bye.")
@@ -170,7 +167,7 @@ def test_opens_the_session_of_this_id_and_says_how_to_come_back(
     assert terminal.wait_for_exit() == 0
     assert asked(server) == ["The old one", "Go on"]
     assert server.requests[-1].body["model"] == "big"
-    assert after_the_screen(terminal) == resume_hint(old)
+    assert terminal.output_after_screen == resume_hint(old)
 
 
 def test_leaving_names_the_picked_session(gcode: Gcode, server: FakeServer):
@@ -178,13 +175,13 @@ def test_leaving_names_the_picked_session(gcode: Gcode, server: FakeServer):
     old = save_session(gcode, server, "The old one")
     last = save_session(gcode, server, "The last one", "Hi there.")
 
-    terminal = Terminal(gcode, "-r", read_lines(last)[0]["id"])
+    terminal = Terminal(gcode, "-r", session_id(last))
     terminal.wait_for("Hi there.")
     # \x1b[B is the Down key
     terminal.press("/resume\r\x1b[B\r/quit\r")
 
     assert terminal.wait_for_exit() == 0
-    assert after_the_screen(terminal) == resume_hint(old)
+    assert terminal.output_after_screen == resume_hint(old)
 
 
 def test_leaving_names_the_new_session(gcode: Gcode, server: FakeServer):
@@ -200,7 +197,7 @@ def test_leaving_names_the_new_session(gcode: Gcode, server: FakeServer):
 
     assert terminal.wait_for_exit() == 0
     (new,) = set(old.parent.glob("*.jsonl")) - {old}
-    assert after_the_screen(terminal) == resume_hint(new)
+    assert terminal.output_after_screen == resume_hint(new)
 
 
 def test_leaving_says_nothing_about_a_session_without_a_run(
@@ -214,7 +211,7 @@ def test_leaving_says_nothing_about_a_session_without_a_run(
     terminal.press("/new\r/quit\r")
 
     assert terminal.wait_for_exit() == 0
-    assert after_the_screen(terminal) == ""
+    assert terminal.output_after_screen == ""
 
 
 async def test_escape_in_the_list_leaves_a_new_conversation(

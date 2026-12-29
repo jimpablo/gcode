@@ -53,6 +53,12 @@ class Terminal:
         """All that gcode has written so far, with its codes."""
         return self._received.decode(errors="replace")
 
+    @property
+    def output_after_screen(self) -> str:
+        """What gcode has written since it left the full screen, without the codes."""
+        _, after = self.output.split(LEFT_FULL_SCREEN)
+        return CODES.sub("", after)
+
     def press(self, keys: str) -> None:
         """Send keys as a terminal does: Enter is \\r, and Ctrl+D is \\x04."""
         os.write(self._our_end, keys.encode())

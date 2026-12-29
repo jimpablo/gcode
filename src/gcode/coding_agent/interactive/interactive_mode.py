@@ -71,7 +71,8 @@ async def run_interactive_mode(
     return_code = app.return_code or 0
     # Only for a user who has left. After a signal, maybe nobody is there to read it.
     if return_code == 0 and app.session_id:
-        print(f"To resume this conversation:\ngcode -r {app.session_id}")
+        # The command has a line of its own, so that it is easy to copy
+        print(f"\nTo resume this session:\ngcode --resume {app.session_id}")
     return return_code
 
 
