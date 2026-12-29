@@ -99,6 +99,7 @@ def test_blank_prompt_is_an_error_even_with_text(gcode: Gcode, server: FakeServe
     assert process.stderr.read().startswith("Error: There is no prompt.")
 
 
+# Closed, or only open for writing, as nohup does it on Linux
 @pytest.mark.parametrize("stdin", ["<&-", "0>/dev/null"])
 def test_stdin_that_cannot_be_read_counts_as_empty(
     gcode: Gcode, server: FakeServer, stdin: str
@@ -106,19 +107,24 @@ def test_stdin_that_cannot_be_read_counts_as_empty(
     gcode.write_models({"fake": provider(server, "model")})
     server.say("Hello.")
 
-    # Closed, or only open for writing, as nohup does it on Linux
-    result = subprocess.run(
-        ["sh", "-c", f"'{GCODE}' 'Say hi' {stdin}"],
-        cwd=gcode.cwd,
-        env=gcode.env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    def run(prompt: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["sh", "-c", f"'{GCODE}' {prompt} {stdin}"],
+            cwd=gcode.cwd,
+            env=gcode.env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
-    assert result.stderr == ""
-    assert result.stdout == "Hello.\n"
+    with_prompt = run("'Say hi'")
+    without = run("")
+
+    assert with_prompt.stderr == ""
+    assert with_prompt.stdout == "Hello.\n"
     assert asked(server) == ["Say hi"]
+    assert without.returncode == 1
+    assert without.stderr.startswith("Error: There is no prompt.")
 
 
 def test_ctrl_c_ends_the_wait_for_text(gcode: Gcode, server: FakeServer):

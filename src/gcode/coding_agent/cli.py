@@ -117,6 +117,6 @@ def _read_stdin() -> str:
         if error.errno == errno.EBADF:
             return ""
         raise
-    # Bad bytes are replaced, or the Session could not be opened again. "sig" removes the
-    # invisible mark that some editors put at the start of a file.
+    # Bad bytes are replaced, or every later request of the Session would fail. "sig"
+    # removes the invisible mark that some editors put at the start of a file.
     return data.decode("utf-8-sig", errors="replace").strip()
