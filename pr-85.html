@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PR #85 可视化讲解 — gcode 如何让模型自己发现并使用 Skill</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    color-scheme: light dark;
+    /* Light theme (default) */
+    --bg: #f5f7fb;
+    --header-bg: #ffffff;
+    --panel: #ffffff;
+    --panel-2: #f1f5f9;
+    --code-bg: #f8fafc;
+    --border: #dbe3ee;
+    --text: #0f172a;
+    --muted: #475569;
+    --ln: #94a3b8;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.10);
+    --accent-border: rgba(37, 99, 235, 0.35);
+    --green: #15803d;
+    --green-soft: rgba(21, 128, 61, 0.10);
+    --green-border: rgba(21, 128, 61, 0.35);
+    --amber: #b45309;
+    --amber-soft: rgba(180, 83, 9, 0.10);
+    --amber-border: rgba(180, 83, 9, 0.35);
+    --rose: #be123c;
+    --rose-soft: rgba(190, 18, 60, 0.09);
+    --rose-border: rgba(190, 18, 60, 0.35);
+    --kw: #7c3aed;
+    --std: #0369a1;
+    --ours: #b45309;
+    --str: #15803d;
+    --tok-line: rgba(15, 23, 42, 0.35);
+    --tok-hover: rgba(37, 99, 235, 0.12);
+    --shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15171c;
+      --header-bg: #111318;
+      --panel: #1d2028;
+      --panel-2: #242833;
+      --code-bg: #111319;
+      --border: #323846;
+      --text: #e6eaf2;
+      --muted: #98a2b3;
+      --ln: #5b6375;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.16);
+      --accent-border: rgba(96, 165, 250, 0.42);
+      --green: #4ade80;
+      --green-soft: rgba(74, 222, 128, 0.12);
+      --green-border: rgba(74, 222, 128, 0.38);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.12);
+      --amber-border: rgba(251, 191, 36, 0.38);
+      --rose: #fb7185;
+      --rose-soft: rgba(251, 113, 133, 0.13);
+      --rose-border: rgba(251, 113, 133, 0.40);
+      --kw: #c084fc;
+      --std: #38bdf8;
+      --ours: #fbbf24;
+      --str: #86efac;
+      --tok-line: rgba(230, 234, 242, 0.35);
+      --tok-hover: rgba(255, 255, 255, 0.12);
+      --shadow: none;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #15171c;
+    --header-bg: #111318;
+    --panel: #1d2028;
+    --panel-2: #242833;
+    --code-bg: #111319;
+    --border: #323846;
+    --text: #e6eaf2;
+    --muted: #98a2b3;
+    --ln: #5b6375;
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.16);
+    --accent-border: rgba(96, 165, 250, 0.42);
+    --green: #4ade80;
+    --green-soft: rgba(74, 222, 128, 0.12);
+    --green-border: rgba(74, 222, 128, 0.38);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.12);
+    --amber-border: rgba(251, 191, 36, 0.38);
+    --rose: #fb7185;
+    --rose-soft: rgba(251, 113, 133, 0.13);
+    --rose-border: rgba(251, 113, 133, 0.40);
+    --kw: #c084fc;
+    --std: #38bdf8;
+    --ours: #fbbf24;
+    --str: #86efac;
+    --tok-line: rgba(230, 234, 242, 0.35);
+    --tok-hover: rgba(255, 255, 255, 0.12);
+    --shadow: none;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  code { font-family: var(--mono); font-size: 0.92em; }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 22px;
+    border-bottom: 1px solid var(--border);
+    background: var(--header-bg);
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 13.5px;
+    white-space: nowrap;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+    font-weight: 600;
+  }
+  .dots-nav {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+  .dot-step {
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--muted);
+    min-width: 28px;
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--mono);
+    transition: all 0.15s ease;
+  }
+  .dot-step:hover { border-color: var(--accent); color: var(--text); }
+  .dot-step.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .dot-step.done {
+    border-color: var(--accent-border);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    padding: 4px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 12px;
+    font-family: var(--sans);
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .step-count { font-family: var(--mono); font-size: 12px; min-width: 48px; text-align: center; }
+
+  main {
+    flex: 1;
+    max-width: 1464px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 14px 22px 16px;
+  }
+  .slide { display: none; }
+  .slide.active { display: block; }
+
+  .slide-head {
+    margin-bottom: 12px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .slide-head h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+  .slide-head .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: stretch; }
+  .grid-code { display: grid; grid-template-columns: 1.24fr 0.76fr; gap: 14px; align-items: stretch; }
+  .grid-wide-left { display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 14px; align-items: stretch; }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px 15px;
+    box-shadow: var(--shadow);
+  }
+  .card-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .pill-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .pill-green { background: var(--green-soft); color: var(--green); border: 1px solid var(--green-border); }
+  .pill-amber { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+  .pill-rose { background: var(--rose-soft); color: var(--rose); border: 1px solid var(--rose-border); }
+  .pill-blue { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+
+  /* Boxes */
+  .compare-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+  .mini-box {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .mini-box.bad { border-color: var(--rose-border); background: var(--rose-soft); }
+  .mini-box.good { border-color: var(--green-border); background: var(--green-soft); }
+  .mini-box h3 { font-size: 13.5px; margin-bottom: 4px; }
+  .mini-box.bad h3 { color: var(--rose); }
+  .mini-box.good h3 { color: var(--green); }
+  .mini-box p { font-size: 12.5px; color: var(--text); }
+
+  .pd-stages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .pd-stage {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px 12px;
+  }
+  .pd-stage .num {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+  }
+  .pd-1 .num { background: var(--accent-soft); color: var(--accent); }
+  .pd-2 .num { background: var(--amber-soft); color: var(--amber); }
+  .pd-3 .num { background: var(--green-soft); color: var(--green); }
+  .pd-stage h4 { font-size: 13.5px; margin-bottom: 4px; }
+  .pd-stage p { font-size: 12.5px; color: var(--muted); }
+  .pd-stage .cost {
+    margin-top: 8px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 3px 8px;
+    border-radius: 6px;
+    display: inline-block;
+  }
+
+  /* Architecture map (Step 2) */
+  .layer-stack { display: flex; flex-direction: column; gap: 9px; }
+  .layer-box {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: var(--panel-2);
+  }
+  .layer-box.changed { border-color: var(--accent-border); background: var(--accent-soft); }
+  .layer-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .layer-name { font-family: var(--mono); font-size: 12.5px; font-weight: 700; }
+  .file-list { display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .file-row {
+    display: grid;
+    grid-template-columns: 195px 1fr;
+    gap: 10px;
+    align-items: center;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+  }
+  .file-row .fname { font-family: var(--mono); font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .dot-new { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+  .dot-mod { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); flex-shrink: 0; }
+  .flow-col { display: flex; flex-direction: column; gap: 8px; }
+  .flow-card {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 11px;
+    font-size: 12.5px;
+  }
+  .flow-card strong { color: var(--accent); font-family: var(--mono); font-size: 12px; }
+  .flow-arrow { text-align: center; color: var(--muted); font-size: 12px; line-height: 1; }
+
+  /* Code blocks */
+  .legend { display: flex; gap: 12px; font-size: 11.5px; color: var(--muted); align-items: center; }
+  .leg-item { display: flex; align-items: center; gap: 5px; }
+  .swatch { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
+
+  .code-box {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 7px 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .code-line {
+    display: grid;
+    grid-template-columns: 28px 1.6fr 0.72fr;
+    gap: 8px;
+    padding: 2px 10px;
+    border-left: 3px solid transparent;
+    align-items: baseline;
+  }
+  .code-line.hl-ok { background: var(--green-soft); border-left-color: var(--green); }
+  .code-line.hl-warn { background: var(--amber-soft); border-left-color: var(--amber); }
+  .code-line.hl-skip { background: var(--rose-soft); border-left-color: var(--rose); }
+  .ln { color: var(--ln); text-align: right; user-select: none; font-size: 11px; }
+  .src { white-space: pre; overflow-x: auto; }
+  .cm { color: var(--muted); font-family: var(--sans); font-size: 11.5px; }
+  .kw { color: var(--kw); font-weight: 600; }
+  .std { color: var(--std); }
+  .ours { color: var(--ours); font-weight: 600; }
+  .str { color: var(--str); }
+  .tok {
+    cursor: pointer;
+    border-bottom: 1.5px dashed var(--tok-line);
+    border-radius: 2px;
+    padding: 0 1px;
+  }
+  .tok:hover { background: var(--tok-hover); }
+
+  .gloss-bar {
+    margin-top: 8px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 12.5px;
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .gloss-bar strong { font-family: var(--mono); color: var(--accent); }
+
+  .state-block {
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 11px;
+    margin-bottom: 9px;
+  }
+  .state-block:last-child { margin-bottom: 0; }
+  .state-block h4 {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 5px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .state-pre {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.48;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .note-box {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: 9px;
+    padding: 9px 11px;
+    font-size: 12.5px;
+    color: var(--text);
+  }
+  .note-box.amber { background: var(--amber-soft); border-color: var(--amber-border); }
+  .note-box.green { background: var(--green-soft); border-color: var(--green-border); }
+
+  /* Step 3 folder chain */
+  .chain-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    font-family: var(--mono);
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
+  .chain-item:last-child { margin-bottom: 0; }
+
+  /* Step 7 split terminal / TUI */
+  .screen-mock {
+    background: #181a20;
+    color: #e6eaf2;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+  }
+  .screen-mock .u { background: #343541; padding: 2px 6px; border-radius: 4px; display: inline-block; font-weight: 700; }
+  .screen-mock .w { color: #fbbf24; }
+  .screen-mock .ok { color: #4ade80; }
+  .screen-mock .dim { color: #8b95a7; }
+
+  /* Step 8-9 trace */
+  .timeline-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .tl-pill {
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    border-radius: 9px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+  .tl-pill.now { border-color: var(--green-border); background: var(--green-soft); }
+  .tl-pill.past { border-color: var(--accent-border); opacity: 0.85; }
+  .tl-pill .k { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+  .tl-pill .v { font-weight: 700; margin-top: 2px; }
+
+  /* Step 10 bars */
+  .exp-box {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .exp-box:last-child { margin-bottom: 0; }
+  .exp-box.win { border-color: var(--green-border); background: var(--green-soft); }
+  .exp-box.lose { border-color: var(--rose-border); background: var(--rose-soft); }
+  .exp-quote {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 6px 9px;
+    margin: 6px 0 8px;
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 165px 1fr 54px;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 5px;
+    font-size: 12px;
+  }
+  .bar-track {
+    height: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill { height: 100%; border-radius: 999px; }
+  .qa-card {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 11px;
+    margin-bottom: 8px;
+  }
+  .qa-card:last-child { margin-bottom: 0; }
+  .qa-card h4 { font-size: 13px; color: var(--accent); margin-bottom: 3px; }
+  .qa-card p { font-size: 12.5px; color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>PR #85 · Skills 发现与系统提示词</span>
+    <span class="badge">完整版</span>
+  </div>
+  <div class="dots-nav" id="dotsNav"></div>
+  <div class="controls">
+    <span>只按 ← → 就能走完全程</span>
+    <span class="step-count" id="stepCount">1 / 10</span>
+    <button class="btn" id="prevBtn">← 上一步</button>
+    <button class="btn" id="nextBtn">下一步 →</button>
+    <button class="btn" id="themeBtn" title="默认跟随系统浅色/深色">主题</button>
+  </div>
+</header>
+
+<main>
+  <!-- STEP 1: Principle -->
+  <section class="slide active" id="slide-0">
+    <div class="slide-head">
+      <div>
+        <h1>第 1 步：Skill 的原理是什么？（为什么大厂 JD 常提它）</h1>
+        <div class="sub">一句话：启动时只给模型一份极短的「目录卡片」，需要时模型自己用普通 read 工具翻全文——大厂常叫它「渐进式披露（Progressive Disclosure）」。</div>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:12px;">
+      <div class="card-title"><span>之前遇到的问题 → Skill 怎么解决</span></div>
+      <div class="compare-row" style="margin-bottom:0;">
+        <div class="mini-box bad">
+          <h3>以前：每次对话把所有规范全文塞进提示词</h3>
+          <p>如果你有 30 个常用流程（写发版日志、代码审查、跑统计脚本…），每次提问都把几十份长文档全塞进系统提示词，还没开始干活就烧掉几万 token，又贵、又慢，还容易让模型分心。</p>
+        </div>
+        <div class="mini-box good">
+          <h3>现在：先放目录卡片，干活时按需打开</h3>
+          <p>每个 Skill 只在系统提示词占 3 行（名字 + 一句话简介 + 文件路径）。只有当用户提问正好对得上简介，模型才自己调 <code>read</code> 读 <code>SKILL.md</code> 全文；用不上的 Skill 几乎零开销。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>Skill 的三阶段按需加载（从最省到最全）</span><span class="pill-tag pill-blue">本次 PR 落地全部三阶段</span></div>
+      <div class="pd-stages">
+        <div class="pd-stage pd-1">
+          <span class="num">阶段 1 · 启动时</span>
+          <h4>只扫 YAML 卡片</h4>
+          <p><code>gcode</code> 扫项目和个人目录里的 <code>.agents/skills/*/SKILL.md</code>，只抽出开头的 <code>name</code>、<code>description</code> 和路径，拼进系统提示词末尾。</p>
+          <span class="cost">每个 Skill ≈ 50 token</span>
+        </div>
+        <div class="pd-stage pd-2">
+          <span class="num">阶段 2 · 任务匹配时</span>
+          <h4>模型自己调 read 读正文</h4>
+          <p>模型看到简介和用户需求匹配，自己发出 <code>read</code> 工具调用，把完整 <code>SKILL.md</code> 读进对话里并照着执行。</p>
+          <span class="cost">按需加载几百～几千 token</span>
+        </div>
+        <div class="pd-stage pd-3">
+          <span class="num">阶段 3 · 执行脚本时</span>
+          <h4>直接 bash 跑配套脚本</h4>
+          <p>如果 <code>SKILL.md</code> 附带了 <code>scripts/stats.py</code>，模型直接用 <code>bash</code> 执行脚本拿输出，脚本源码本身甚至不用读进上下文。</p>
+          <span class="cost">脚本源码 0 token</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 2: 3-Layer Architecture -->
+  <section class="slide" id="slide-1">
+    <div class="slide-head">
+      <div>
+        <h1>第 2 步：这次 PR 在 gcode 三层框架里改了哪几处？</h1>
+        <div class="sub">所有改动都收口在顶层 <code>coding_agent</code>；中层 <code>agent</code> 和底层 <code>ai</code> 一行未动，保持框架清晰分层。</div>
+      </div>
+    </div>
+    <div class="grid-wide-left">
+      <div class="card">
+        <div class="card-title"><span>三层架构改动一览</span><span><span style="color:var(--green)">●</span> 新增　<span style="color:var(--amber)">●</span> 修改</span></div>
+        <div class="layer-stack">
+          <div class="layer-box changed">
+            <div class="layer-head">
+              <span class="layer-name">coding_agent（顶层 · 产品层）</span>
+              <span class="pill-tag pill-blue">全部改动都在这一层</span>
+            </div>
+            <div class="file-list">
+              <div class="file-row"><span class="fname"><span class="dot-new"></span>skills.py</span><span>扫描目录、PyYAML 读卡片、同名去重、收集坏文件警告</span></div>
+              <div class="file-row"><span class="fname"><span class="dot-mod"></span>paths.py</span><span>把找 <code>.git</code> 项目根目录的 <code>project_folders</code> 抽出来共用</span></div>
+              <div class="file-row"><span class="fname"><span class="dot-mod"></span>system_prompt.py</span><span>滤掉隐藏 Skill，把 <code>&lt;available_skills&gt;</code> 拼到提示词最后</span></div>
+              <div class="file-row"><span class="fname"><span class="dot-mod"></span>agent_session.py</span><span>启动 / <code>/new</code> / <code>/resume</code> 时调用 <code>load_skills</code> 并保存 <code>self.warnings</code></span></div>
+              <div class="file-row"><span class="fname"><span class="dot-mod"></span>print_mode + interactive</span><span>Print Mode 把警告打到 <code>stderr</code>；TUI 把警告画在旧消息下面</span></div>
+            </div>
+          </div>
+
+          <div class="layer-box">
+            <div class="layer-head">
+              <span class="layer-name">agent（中层 · 通用循环层）</span>
+              <span class="pill-tag pill-green">一行没改</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);">它只看到一段普通字符串 <code>system_prompt</code> 和四个普通工具（read/write/edit/bash），完全不知道“Skill”是什么。</div>
+          </div>
+
+          <div class="layer-box">
+            <div class="layer-head">
+              <span class="layer-name">ai（底层 · 模型通信层）</span>
+              <span class="pill-tag pill-green">一行没改</span>
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);">照常把 <code>system</code> 和 <code>messages</code> 打包发给 Anthropic Messages 接口。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>一次完整调用链（谁叫谁）</span></div>
+        <div class="flow-col">
+          <div class="flow-card"><strong>1. cli.py / /new / /resume</strong><br/>新建 <code>AgentSession(model, cwd, manager)</code></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-card"><strong>2. AgentSession.__init__</strong><br/>调 <code>load_skills(cwd)</code> → 拿到 <code>(skills, self.warnings)</code></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-card"><strong>3. build_system_prompt(...)</strong><br/>过滤隐藏项，把可见 Skill 拼进 <code>self._system_prompt</code> 末尾</div>
+          <div class="flow-arrow">↓ 分两路展示警告（绝不发给模型、绝不存盘）</div>
+          <div class="flow-card"><strong>4a. Print Mode</strong>：把 <code>warnings</code> 打到 <code>stderr</code>，<code>stdout</code> 只留回答<br/><strong>4b. TUI</strong>：<code>_open_session</code> 把旧消息和警告交给 <code>Conversation.show</code></div>
+          <div class="flow-arrow">↓</div>
+          <div class="flow-card"><strong>5. 模型自己工作</strong><br/>看到清单匹配 → 调 <code>read</code> 读 <code>SKILL.md</code> → 调 <code>bash</code> 跑配套脚本</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 3: _skill_roots -->
+  <section class="slide" id="slide-2">
+    <div class="slide-head">
+      <div>
+        <h1>第 3 步：去哪找 Skill？按什么顺序？（<code>paths.py</code> + <code>skills.py</code>）</h1>
+        <div class="sub">先看当前目录，再逐层往上走到 <code>.git</code> 项目根目录，最后看个人目录 <code>~/.agents/skills</code>；点代码里带虚线的词可看解释。</div>
+      </div>
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:var(--kw)"></span>Python 语法</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--std)"></span>Python/库自带</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--ours)"></span>我们起的名字</span>
+      </div>
+    </div>
+    <div class="grid-code">
+      <div class="card">
+        <div class="card-title"><span>真实代码 · <code>paths.py:12-20</code> &amp; <code>skills.py:49-64</code></span><span class="pill-tag pill-green">sys.settrace 已核对</span></div>
+        <div class="code-box">
+          <div class="code-line" data-file="src/gcode/coding_agent/paths.py" data-lineno="12"><span class="ln">12</span><span class="src"><span class="kw">def</span> <span class="ours tok" data-tok="project_folders">project_folders</span>(cwd):</span><span class="cm">从项目根往下排到 cwd（与 AGENTS.md 共用）</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/paths.py" data-lineno="15"><span class="ln">15</span><span class="src">  <span class="kw">for</span> folder <span class="kw">in</span> [cwd, *cwd.<span class="std tok" data-tok="parents">parents</span>]:</span><span class="cm">从当前目录一路往上找父目录</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/paths.py" data-lineno="18"><span class="ln">18</span><span class="src">    <span class="kw">if</span> (folder / <span class="str">".git"</span>).<span class="std">exists</span>(): <span class="kw">return</span> folders</span><span class="cm">碰到 .git（目录或 worktree 文件）就停</span></div>
+          <div class="code-line" data-file="src/gcode/coding_agent/paths.py" data-lineno="20"><span class="ln">20</span><span class="src">  <span class="kw">return</span> [cwd]</span><span class="cm">不在 git 仓库里时，只看当前目录</span></div>
+          <div class="code-line"><span class="ln"></span><span class="src"></span><span class="cm"></span></div>
+          <div class="code-line" data-file="src/gcode/coding_agent/skills.py" data-lineno="49"><span class="ln">49</span><span class="src"><span class="kw">def</span> <span class="ours tok" data-tok="_skill_roots">_skill_roots</span>(cwd):</span><span class="cm">生成去重后、真实存在的目录列表</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="51"><span class="ln">51</span><span class="src">  candidates = [</span><span class="cm">准备候选目录列表</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="52"><span class="ln">52</span><span class="src">    f / <span class="str">".agents/skills"</span> <span class="kw">for</span> f <span class="kw">in</span> <span class="std tok" data-tok="reversed">reversed</span>(project_folders(cwd))]</span><span class="cm">反过来！离 cwd 越近排越前面</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="54"><span class="ln">54</span><span class="src">  candidates.<span class="std">append</span>(Path.<span class="std">home</span>() / <span class="str">".agents/skills"</span>)</span><span class="cm">个人全局目录排在最后（优先级最低）</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="57"><span class="ln">57</span><span class="src">  <span class="kw">for</span> folder <span class="kw">in</span> candidates:</span><span class="cm">逐个检查候选目录</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="58"><span class="ln">58</span><span class="src">    <span class="kw">if not</span> folder.<span class="std tok" data-tok="is_dir">is_dir</span>(): <span class="kw">continue</span></span><span class="cm">目录不存在就跳过（自动跟软链接）</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="60"><span class="ln">60</span><span class="src">    real_folder = folder.<span class="std tok" data-tok="resolve">resolve</span>()</span><span class="cm">还原真实路径，防在 ~ 启动时扫两遍</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="61"><span class="ln">61</span><span class="src">    <span class="kw">if</span> real_folder <span class="kw">not in</span> seen:</span><span class="cm">同一个物理目录只收一次</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="63"><span class="ln">63</span><span class="src">      seen.<span class="std">add</span>(real_folder); roots.<span class="std">append</span>(folder)</span><span class="cm">保留原路径给模型显示</span></div>
+        </div>
+        <div class="gloss-bar" data-gloss>点代码里<strong>带虚线下划线的词</strong>，这里会用一句大白话解释它。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>本次真实录制时的查找顺序（<code>cwd = /work/project/shop</code>）</span></div>
+        <div class="state-block">
+          <h4><span>优先级从高到低</span><span style="color:var(--accent)">越近越先赢</span></h4>
+          <div class="chain-item"><span>1. /work/project/shop/.agents/skills</span><span class="pill-tag pill-green">当前目录</span></div>
+          <div class="chain-item"><span>2. /work/project/.agents/skills</span><span class="pill-tag pill-blue">项目根 (.git)</span></div>
+          <div class="chain-item"><span>3. /Users/you/.agents/skills</span><span class="pill-tag pill-amber">个人全局</span></div>
+        </div>
+        <div class="note-box" style="margin-top:9px;">
+          <strong>为什么和 <code>AGENTS.md</code> 方向正好相反？</strong><br/>
+          <code>AGENTS.md</code> 是所有规则<strong>叠加</strong>给模型看，所以通用的放前面、具体的放后面覆盖；而 Skill 同名时<strong>只留一个</strong>，用 <code>reversed()</code> 让最近的先被看到，后面撞名的直接跳过，代码最简单！
+        </div>
+        <div class="note-box amber" style="margin-top:9px;">
+          <strong>为什么要 <code>resolve()</code> 去重？</strong><br/>
+          如果你刚好在 <code>~</code> 里启动 gcode，<code>cwd/.agents/skills</code> 和 <code>~/.agents/skills</code> 是同一个目录。不去重的话，里面的坏 Skill 会报两遍警告。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 4: load_skills -->
+  <section class="slide" id="slide-3">
+    <div class="slide-head">
+      <div>
+        <h1>第 4 步：扫一层目录、固定排序、同名覆盖（<code>skills.py::load_skills</code>）</h1>
+        <div class="sub">只认 <code>&lt;文件夹&gt;/SKILL.md</code> 这一层；跟软链接；按文件夹名排序；同名时离当前目录最近的赢。</div>
+      </div>
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:var(--kw)"></span>Python 语法</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--std)"></span>Python/库自带</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--ours)"></span>我们起的名字</span>
+      </div>
+    </div>
+    <div class="grid-code">
+      <div class="card">
+        <div class="card-title"><span>真实代码 · <code>skills.py:28-46</code></span><span class="pill-tag pill-green">sys.settrace 已核对</span></div>
+        <div class="code-box">
+          <div class="code-line" data-file="src/gcode/coding_agent/skills.py" data-lineno="28"><span class="ln">28</span><span class="src"><span class="kw">def</span> <span class="ours tok" data-tok="load_skills">load_skills</span>(cwd):</span><span class="cm">总入口：返回 (skills, warnings)</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="30"><span class="ln">30</span><span class="src">  skills, warnings, <span class="ours tok" data-tok="seen_names">seen_names</span> = [], [], <span class="std">set</span>()</span><span class="cm">分别装好 Skill、警告和已出现的名字</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="33"><span class="ln">33</span><span class="src">  <span class="kw">for</span> folder <span class="kw">in</span> <span class="ours tok" data-tok="_skill_roots">_skill_roots</span>(cwd):</span><span class="cm">按从近到远顺序扫描每个目录</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="34"><span class="ln">34</span><span class="src">    <span class="kw">for</span> entry <span class="kw">in</span> <span class="std tok" data-tok="sorted">sorted</span>(folder.<span class="std">iterdir</span>(), key=…):</span><span class="cm">按文件夹名排序，保证每次顺序一致</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="35"><span class="ln">35</span><span class="src">      skill_file = entry / <span class="str">"SKILL.md"</span></span><span class="cm">只看这一层，不往子目录深搜</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="36"><span class="ln">36</span><span class="src">      <span class="kw">if not</span> entry.<span class="std tok" data-tok="is_dir">is_dir</span>() <span class="kw">or not</span> skill_file.<span class="std">is_file</span>():</span><span class="cm">跳过普通文件、空目录、断软链接</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="37"><span class="ln">37</span><span class="src">        <span class="kw">continue</span></span><span class="cm">不算 Skill，安静略过不报错</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="38"><span class="ln">38</span><span class="src">      <span class="kw">try</span>:</span><span class="cm">尝试解析这一份 SKILL.md</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="39"><span class="ln">39</span><span class="src">        skill = <span class="ours tok" data-tok="_read_skill">_read_skill</span>(skill_file)</span><span class="cm">读 YAML 卡片（下一步展开细看）</span></div>
+          <div class="code-line hl-skip" data-file="src/gcode/coding_agent/skills.py" data-lineno="40"><span class="ln">40</span><span class="src">      <span class="kw">except</span> <span class="ours tok" data-tok="_SkipSkill">_SkipSkill</span> <span class="kw">as</span> error:</span><span class="cm">坏文件只抓它自己</span></div>
+          <div class="code-line hl-skip" data-file="src/gcode/coding_agent/skills.py" data-lineno="41"><span class="ln">41</span><span class="src">        warnings.<span class="std">append</span>(<span class="str">f"Skipped {skill_file}: {error}"</span>)</span><span class="cm">记一条警告，继续扫下一个</span></div>
+          <div class="code-line hl-skip" data-file="src/gcode/coding_agent/skills.py" data-lineno="42"><span class="ln">42</span><span class="src">        <span class="kw">continue</span></span><span class="cm">绝不让坏文件阻塞或占位</span></div>
+          <div class="code-line hl-warn" data-file="src/gcode/coding_agent/skills.py" data-lineno="43"><span class="ln">43</span><span class="src">      <span class="kw">if</span> skill.name <span class="kw">not in</span> seen_names:</span><span class="cm">第一次见到这个名字才收下</span></div>
+          <div class="code-line hl-warn" data-file="src/gcode/coding_agent/skills.py" data-lineno="44"><span class="ln">44</span><span class="src">        seen_names.<span class="std">add</span>(skill.name)</span><span class="cm">记进集合（隐藏 Skill 也会先占坑）</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="45"><span class="ln">45</span><span class="src">        skills.<span class="std">append</span>(skill)</span><span class="cm">按扫描顺序存入列表</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="46"><span class="ln">46</span><span class="src">  <span class="kw">return</span> skills, warnings</span><span class="cm">交给 AgentSession</span></div>
+        </div>
+        <div class="gloss-bar" data-gloss>点代码里<strong>带虚线下划线的词</strong>，这里会用一句大白话解释它。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>本次真实运行：扫过 8 个条目后留下了什么？</span></div>
+        <div class="state-block">
+          <h4><span>扫描流水（按真实执行顺序）</span></h4>
+          <div class="state-pre">1. shop/deploy       → ✓ 加入 skills（seen={"deploy"}）
+2. project/release   → ✓ 加入 skills（hidden=True, 占坑!）
+3. ~/bad-yaml        → ✗ _SkipSkill → 写入 warnings
+4. ~/deploy          → ⊘ 已在 seen_names，安静跳过
+5. ~/empty           → ⊘ 无 SKILL.md，安静跳过
+6. ~/old             → ✗ _SkipSkill → 写入 warnings
+7. ~/release         → ⊘ 已在 seen_names，被隐藏项挡住!
+8. ~/repo-stats (软链) → ✓ 顺链接读到，加入 skills</div>
+        </div>
+        <div class="note-box green" style="margin-top:9px;">
+          <strong>为什么软链接 <code>repo-stats</code> 直接就能用？</strong><br/>
+          Python 的 <code>is_dir()</code> 和 <code>is_file()</code> 默认跟随软链接，所以把 <code>~/.claude/skills/xxx</code> 链接到 <code>~/.agents/skills/</code> 就能直接共享一份 Skill。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 5: _read_skill -->
+  <section class="slide" id="slide-4">
+    <div class="slide-head">
+      <div>
+        <h1>第 5 步：怎么解析 <code>SKILL.md</code> 并在出错时准确报行号？（<code>_read_skill</code>）</h1>
+        <div class="sub">用 PyYAML 的 <code>safe_load</code> 读开头两行 <code>---</code> 之间的卡片；遇到权限错、YAML 错、缺简介都抛 <code>_SkipSkill</code> 温和跳过。</div>
+      </div>
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:var(--kw)"></span>Python 语法</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--std)"></span>Python/库自带</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--ours)"></span>我们起的名字</span>
+      </div>
+    </div>
+    <div class="grid-code">
+      <div class="card">
+        <div class="card-title"><span>真实代码 · <code>skills.py:67-111</code></span><span class="pill-tag pill-green">sys.settrace 已核对</span></div>
+        <div class="code-box">
+          <div class="code-line" data-file="src/gcode/coding_agent/skills.py" data-lineno="67"><span class="ln">67</span><span class="src"><span class="kw">def</span> <span class="ours tok" data-tok="_read_skill">_read_skill</span>(path):</span><span class="cm">读单个 SKILL.md，出错就抛 _SkipSkill</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="70"><span class="ln">70</span><span class="src">  text = path.<span class="std tok" data-tok="read_text">read_text</span>(encoding=<span class="str">"utf-8-sig"</span>, errors=<span class="str">"replace"</span>)</span><span class="cm">读文件同时去 BOM，坏字节不崩</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="74"><span class="ln">74</span><span class="src">  match = <span class="ours tok" data-tok="FRONTMATTER">FRONTMATTER</span>.<span class="std">match</span>(text)</span><span class="cm">正则切出两行 --- 中间的 YAML 块</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="75"><span class="ln">75</span><span class="src">  <span class="kw">if</span> match <span class="kw">is not None</span>:</span><span class="cm">找到了闭合的 YAML 块</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="77"><span class="ln">77</span><span class="src">    <span class="kw">try</span>: data = yaml.<span class="std tok" data-tok="safe_load">safe_load</span>(match.<span class="std">group</span>(1) <span class="kw">or</span> <span class="str">""</span>)</span><span class="cm">只解析纯数据，绝不执行文件里的代码</span></div>
+          <div class="code-line hl-skip" data-file="src/gcode/coding_agent/skills.py" data-lineno="78"><span class="ln">78</span><span class="src">    <span class="kw">except</span> yaml.YAMLError <span class="kw">as</span> error:</span><span class="cm">YAML 语法错（如未加引号的冒号）</span></div>
+          <div class="code-line hl-skip" data-file="src/gcode/coding_agent/skills.py" data-lineno="79"><span class="ln">79</span><span class="src">      <span class="kw">raise</span> <span class="ours tok" data-tok="_SkipSkill">_SkipSkill</span>(<span class="ours">_describe_yaml_error</span>(error))</span><span class="cm">把行号 +2 对应回 SKILL.md 真实行号</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="89"><span class="ln">89</span><span class="src">  description = data.<span class="std">get</span>(<span class="str">"description"</span>)</span><span class="cm">description 是唯一必填字段</span></div>
+          <div class="code-line hl-skip" data-file="src/gcode/coding_agent/skills.py" data-lineno="90"><span class="ln">90</span><span class="src">  <span class="kw">if not</span> <span class="std">isinstance</span>(description, str) <span class="kw">or not</span> description.<span class="std">strip</span>():</span><span class="cm">没写或全是空格就跳过</span></div>
+          <div class="code-line hl-skip" data-file="src/gcode/coding_agent/skills.py" data-lineno="91"><span class="ln">91</span><span class="src">    <span class="kw">raise</span> <span class="ours">_SkipSkill</span>(<span class="str">"it has no description"</span>)</span><span class="cm">告诉用户到底缺了什么</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="93"><span class="ln">93</span><span class="src">  name = raw_name.<span class="std">strip</span>() <span class="kw">if</span> … <span class="kw">else</span> path.parent.name</span><span class="cm">没写 name 就用文件夹名兜底</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="98"><span class="ln">98</span><span class="src">  <span class="kw">return</span> <span class="ours">Skill</span>(name, description.<span class="std">strip</span>(), path,</span><span class="cm">去掉多行 description 末尾换行</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/skills.py" data-lineno="102"><span class="ln">102</span><span class="src">    disable_model_invocation=data.<span class="std">get</span>(<span class="str">"disable-model-invocation"</span>) <span class="kw">is True</span>)</span><span class="cm">只认布尔 True，防字符串误判</span></div>
+        </div>
+        <div class="gloss-bar" data-gloss>点代码里<strong>带虚线下划线的词</strong>，这里会用一句大白话解释它。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>本次真实录出的两条坏 Skill 警告</span></div>
+        <div class="state-block">
+          <h4><span>坏文件 1：YAML 冒号没加引号</span><span class="pill-tag pill-rose">第 2 行报错</span></h4>
+          <div class="state-pre">---                        ← 第 1 行 (opening ---)
+description: Use when: something  ← 第 2 行 (YAML 第 0 行 + 2)
+---
+
+→ Skipped /Users/you/.agents/skills/bad-yaml/SKILL.md:
+  YAML error on line 2: mapping values are not allowed here</div>
+        </div>
+        <div class="state-block">
+          <h4><span>坏文件 2：缺少 description</span><span class="pill-tag pill-rose">跳过并提醒</span></h4>
+          <div class="state-pre">---
+name: old
+---
+
+→ Skipped /Users/you/.agents/skills/old/SKILL.md:
+  it has no description</div>
+        </div>
+        <div class="note-box" style="margin-top:9px;">
+          <strong>为什么用 <code>yaml.safe_load</code> 而不是自己按冒号切？</strong><br/>
+          很多 Skill 会写多行 <code>description: &gt;</code>，自己切会切错；而 <code>safe_load</code> 只解析数据、不执行任意对象构造，安全又省心。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 6: system_prompt & agent_session -->
+  <section class="slide" id="slide-5">
+    <div class="slide-head">
+      <div>
+        <h1>第 6 步：过滤隐藏项、拼进系统提示词（<code>agent_session.py</code> + <code>system_prompt.py</code>）</h1>
+        <div class="sub">先在 <code>load_skills</code> 里用隐藏 Skill 占住同名，再在这里把它滤掉；如果没有可见 Skill，系统提示词一个字节都不变。</div>
+      </div>
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:var(--kw)"></span>Python 语法</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--std)"></span>Python/库自带</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--ours)"></span>我们起的名字</span>
+      </div>
+    </div>
+    <div class="grid-code">
+      <div class="card">
+        <div class="card-title"><span>真实代码 · <code>agent_session.py:36-40</code> &amp; <code>system_prompt.py:42-65</code></span><span class="pill-tag pill-green">sys.settrace 已核对</span></div>
+        <div class="code-box">
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/agent_session.py" data-lineno="36"><span class="ln">36</span><span class="src">context_files = <span class="ours">load_context_files</span>(cwd)</span><span class="cm">读 AGENTS.md / CLAUDE.md</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/agent_session.py" data-lineno="37"><span class="ln">37</span><span class="src">skills, self.<span class="ours">warnings</span> = <span class="ours">load_skills</span>(cwd)</span><span class="cm">紧跟着读 Skill，并存好警告给界面用</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/agent_session.py" data-lineno="38"><span class="ln">38</span><span class="src">self._system_prompt = <span class="ours">build_system_prompt</span>(</span><span class="cm">把工具、规则和 Skill 拼成系统提示词</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/agent_session.py" data-lineno="39"><span class="ln">39</span><span class="src">  self.tools, cwd, context_files, skills)</span><span class="cm">结果发给 Agent，并存进 Session</span></div>
+          <div class="code-line"><span class="ln"></span><span class="src"></span><span class="cm"></span></div>
+          <div class="code-line hl-warn" data-file="src/gcode/coding_agent/system_prompt.py" data-lineno="42"><span class="ln">42</span><span class="src">visible_skills = [s <span class="kw">for</span> s <span class="kw">in</span> skills <span class="kw">if not</span> s.disable_model_invocation]</span><span class="cm">滤掉隐藏项（已在前面占坑）</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/system_prompt.py" data-lineno="43"><span class="ln">43</span><span class="src"><span class="kw">if</span> visible_skills:</span><span class="cm">没有可见项就一字不改</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/system_prompt.py" data-lineno="44"><span class="ln">44</span><span class="src">  prompt += <span class="ours">_format_skills</span>(visible_skills)</span><span class="cm">拼在 &lt;/project_instructions&gt; 之后</span></div>
+          <div class="code-line"><span class="ln"></span><span class="src"></span><span class="cm"></span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/system_prompt.py" data-lineno="49"><span class="ln">49</span><span class="src">lines = [<span class="str">"\n\nThe following skills..."</span>, <span class="str">"Use the read tool..."</span>,</span><span class="cm">告诉模型按需用 read 打开</span></div>
+          <div class="code-line" data-file="src/gcode/coding_agent/system_prompt.py" data-lineno="52"><span class="ln">52</span><span class="src">  <span class="str">"A relative path in a skill, ..."</span>, <span class="str">""</span>, <span class="str">"&lt;available_skills&gt;"</span>]</span><span class="cm">更直白的相对路径规则</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/system_prompt.py" data-lineno="56"><span class="ln">56</span><span class="src"><span class="kw">for</span> skill <span class="kw">in</span> skills:</span><span class="cm">每个可见 Skill 生成一个 XML 块</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/system_prompt.py" data-lineno="60"><span class="ln">60</span><span class="src">  <span class="str">f"    &lt;description&gt;{<span class="std tok" data-tok="escape">escape</span>(skill.description)}&lt;/description&gt;"</span></span><span class="cm">把 &amp; &lt; &gt; 转义，避免破坏 XML 标签</span></div>
+        </div>
+        <div class="gloss-bar" data-gloss>点代码里<strong>带虚线下划线的词</strong>，这里会用一句大白话解释它。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>本次真实发给服务器的系统提示词末尾</span></div>
+        <div class="state-block">
+          <h4><span><code>release</code>（隐藏）和个人 <code>release</code> 都被干净挡在外面</span></h4>
+          <div class="state-pre">&lt;/project_instructions&gt;
+
+The following skills provide specialized instructions for specific tasks.
+Use the read tool to load a skill's file when the task matches its description.
+A relative path in a skill, such as scripts/run.py, starts at the folder of its SKILL.md, not at the current folder. Use absolute paths in tool calls.
+
+&lt;available_skills&gt;
+  &lt;skill&gt;
+    &lt;name&gt;deploy&lt;/name&gt;
+    &lt;description&gt;Deploy shop service.&lt;/description&gt;
+    &lt;location&gt;/work/project/shop/.agents/skills/deploy/SKILL.md&lt;/location&gt;
+  &lt;/skill&gt;
+  &lt;skill&gt;
+    &lt;name&gt;repo-stats&lt;/name&gt;
+    &lt;description&gt;Report file and line counts.&lt;/description&gt;
+    &lt;location&gt;/Users/you/.agents/skills/repo-stats/SKILL.md&lt;/location&gt;
+  &lt;/skill&gt;
+&lt;/available_skills&gt;</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 7: Print Mode vs TUI warnings + reload -->
+  <section class="slide" id="slide-6">
+    <div class="slide-head">
+      <div>
+        <h1>第 7 步：警告怎么呈现？<code>/new</code> 和 <code>/resume</code> 怎么重新找 Skill？</h1>
+        <div class="sub">警告只给人看：Print Mode 走 <code>stderr</code>，TUI 画在旧消息下面；既不发给模型，也不存进 Session 文件。</div>
+      </div>
+      <div class="legend">
+        <span class="leg-item"><span class="swatch" style="background:var(--kw)"></span>Python 语法</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--std)"></span>Python/库自带</span>
+        <span class="leg-item"><span class="swatch" style="background:var(--ours)"></span>我们起的名字</span>
+      </div>
+    </div>
+    <div class="grid-code">
+      <div class="card">
+        <div class="card-title"><span>真实代码 · <code>print_mode.py</code> / <code>interactive_mode.py</code> / <code>conversation.py</code></span><span class="pill-tag pill-green">sys.settrace 已核对</span></div>
+        <div class="code-box">
+          <div class="code-line"><span class="ln"></span><span class="src"><span class="cm"># 1. Print Mode (print_mode.py:30-31)</span></span><span class="cm">发请求前先把警告写到 stderr</span></div>
+          <div class="code-line hl-warn" data-file="src/gcode/coding_agent/print_mode.py" data-lineno="30"><span class="ln">30</span><span class="src"><span class="kw">for</span> warning <span class="kw">in</span> session.warnings:</span><span class="cm">不碰 stdout，也不改退出码</span></div>
+          <div class="code-line hl-warn" data-file="src/gcode/coding_agent/print_mode.py" data-lineno="31"><span class="ln">31</span><span class="src">  <span class="std">print</span>(<span class="str">f"Warning: {warning}"</span>, file=sys.<span class="std tok" data-tok="stderr">stderr</span>)</span><span class="cm">脚本管道抓 stdout 时不受污染</span></div>
+          <div class="code-line"><span class="ln"></span><span class="src"></span><span class="cm"></span></div>
+          <div class="code-line"><span class="ln"></span><span class="src"><span class="cm"># 2. Interactive Mode (interactive_mode.py:254-265)</span></span><span class="cm">启动、--continue、/new、/resume 全走这里</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/interactive/interactive_mode.py" data-lineno="255"><span class="ln">255</span><span class="src">self.<span class="ours">_open_session</span>(<span class="ours">AgentSession</span>(model, self._cwd, manager))</span><span class="cm">/new 和 /resume 建新会话 → 自动重扫 Skill</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/interactive/interactive_mode.py" data-lineno="263"><span class="ln">263</span><span class="src">self._events.<span class="std">put_nowait</span>(</span><span class="cm">连同旧消息和警告一起入队</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/interactive/interactive_mode.py" data-lineno="264"><span class="ln">264</span><span class="src">  <span class="ours tok" data-tok="_OpenedSession">_OpenedSession</span>(list(messages), list(warnings)))</span><span class="cm">保证顺序：先旧消息，后警告</span></div>
+          <div class="code-line"><span class="ln"></span><span class="src"></span><span class="cm"></span></div>
+          <div class="code-line"><span class="ln"></span><span class="src"><span class="cm"># 3. 画到对话区 (conversation.py:57-63)</span></span><span class="cm">先画旧消息，再把警告画在最下面</span></div>
+          <div class="code-line hl-ok" data-file="src/gcode/coding_agent/interactive/conversation.py" data-lineno="58"><span class="ln">58</span><span class="src"><span class="kw">for</span> message <span class="kw">in</span> messages: <span class="kw">await</span> self.<span class="ours">add_message</span>(message)</span><span class="cm">先把旧 Session 的每条消息画完</span></div>
+          <div class="code-line hl-warn" data-file="src/gcode/coding_agent/interactive/conversation.py" data-lineno="62"><span class="ln">62</span><span class="src"><span class="kw">for</span> warning <span class="kw">in</span> warnings:</span><span class="cm">再把每条警告画成橙色提示行</span></div>
+          <div class="code-line hl-warn" data-file="src/gcode/coding_agent/interactive/conversation.py" data-lineno="63"><span class="ln">63</span><span class="src">  <span class="kw">await</span> self.<span class="std">mount</span>(<span class="ours">_line</span>(<span class="str">f"Warning: {warning}"</span>, <span class="str">"warning"</span>))</span><span class="cm">只挂在屏幕上，不进 Agent.messages 也不写盘</span></div>
+        </div>
+        <div class="gloss-bar" data-gloss>点代码里<strong>带虚线下划线的词</strong>，这里会用一句大白话解释它。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>本次真实录出的两套画面</span></div>
+        <div class="state-block">
+          <h4><span>Print Mode（退出码 0）</span><span class="pill-tag pill-amber">stderr / stdout 分离</span></h4>
+          <div class="screen-mock"><span class="dim"># stderr:</span>
+<span class="w">Warning: Skipped /Users/you/.agents/skills/bad-yaml/SKILL.md: YAML error on line 2: mapping values are not allowed here</span>
+<span class="w">Warning: Skipped /Users/you/.agents/skills/old/SKILL.md: it has no description</span>
+<span class="dim"># stdout:</span>
+<span class="ok">All set.</span></div>
+        </div>
+        <div class="state-block">
+          <h4><span>TUI（<code>--continue</code> → 修好文件后输入 <code>/new</code>）</span></h4>
+          <div class="screen-mock"><span class="dim">── 打开旧会话 (--continue) ──</span>
+<span class="u">&gt; First question</span>
+All set.
+<span class="w">Warning: Skipped .../bad-yaml/SKILL.md: YAML error on line 2: ...</span>
+<span class="w">Warning: Skipped .../old/SKILL.md: it has no description</span>
+
+<span class="dim">── 修好 2 个文件并输入 /new 后 ──</span>
+<span class="ok">(屏幕清空，无警告；系统提示词立刻多出 bad-yaml 和 old!)</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 8: Real model part 1 -->
+  <section class="slide" id="slide-7">
+    <div class="slide-head">
+      <div>
+        <h1>第 8 步：真模型实测（前半程）— 没提 Skill，模型自己调 <code>read</code></h1>
+        <div class="sub">使用真实模型 <code>vercel/deepseek/deepseek-v4.1-flash-1214</code>，项目里有 2 个文件，<code>~/.agents/skills/repo-stats/</code> 放着带脚本的 Skill。</div>
+      </div>
+    </div>
+    <div class="timeline-bar">
+      <div class="tl-pill now"><div class="k">STEP A · 本页</div><div class="v">1. 用户提问（不提 Skill）</div></div>
+      <div class="tl-pill now"><div class="k">STEP B · 本页</div><div class="v">2. 模型自己 read SKILL.md</div></div>
+      <div class="tl-pill"><div class="k">STEP C · 下一页</div><div class="v">3. 拼绝对路径跑脚本</div></div>
+      <div class="tl-pill"><div class="k">STEP D · 下一页</div><div class="v">4. 拿着结果回答用户</div></div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title"><span>1. 用户提问 &amp; 系统提示词里的目录卡片</span><span class="pill-tag pill-blue">只占几十 token</span></div>
+        <div class="state-block">
+          <h4><span>用户命令</span></h4>
+          <div class="state-pre">$ gcode "Give me the project file and line statistics."</div>
+        </div>
+        <div class="state-block">
+          <h4><span>gcode 自动附在系统提示词末尾的清单</span></h4>
+          <div class="state-pre">The following skills provide specialized instructions for specific tasks.
+Use the read tool to load a skill's file when the task matches its description.
+A relative path in a skill, such as scripts/run.py, starts at the folder of its SKILL.md, not at the current folder. Use absolute paths in tool calls.
+
+&lt;available_skills&gt;
+  &lt;skill&gt;
+    &lt;name&gt;repo-stats&lt;/name&gt;
+    &lt;description&gt;Report file counts and line counts of a project using the bundled statistics script.&lt;/description&gt;
+    &lt;location&gt;/Users/you/.agents/skills/repo-stats/SKILL.md&lt;/location&gt;
+  &lt;/skill&gt;
+&lt;/available_skills&gt;</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>2. 模型第一轮决定：主动 <code>read</code> 说明书</span><span class="pill-tag pill-green">阶段 2 触发</span></div>
+        <div class="state-block">
+          <h4><span>真实 Tool Call #1（从 Session 文件录出）</span></h4>
+          <div class="state-pre">TOOL CALL: read({
+  "path": "/Users/you/.agents/skills/repo-stats/SKILL.md"
+})</div>
+        </div>
+        <div class="state-block">
+          <h4><span>读到的 SKILL.md 内容（注意里面写的是相对路径!）</span></h4>
+          <div class="state-pre">---
+name: repo-stats
+description: Report file counts and line counts...
+---
+# Repo Stats
+To compute project statistics, run `scripts/stats.py`
+with the project folder as its argument:
+
+  python3 scripts/stats.py .
+
+Report the script's output to the user.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 9: Real model part 2 -->
+  <section class="slide" id="slide-8">
+    <div class="slide-head">
+      <div>
+        <h1>第 9 步：真模型实测（后半程）— 拼出绝对路径，一次跑通配套脚本</h1>
+        <div class="sub"><code>bash</code> 工具是在当前项目目录里执行的；模型看懂了提示词里那句相对路径规则，没找错地方。</div>
+      </div>
+    </div>
+    <div class="timeline-bar">
+      <div class="tl-pill past"><div class="k">STEP A</div><div class="v">1. 用户提问（不提 Skill）</div></div>
+      <div class="tl-pill past"><div class="k">STEP B</div><div class="v">2. 模型自己 read SKILL.md</div></div>
+      <div class="tl-pill now"><div class="k">STEP C · 本页</div><div class="v">3. 拼绝对路径跑脚本</div></div>
+      <div class="tl-pill now"><div class="k">STEP D · 本页</div><div class="v">4. 拿着结果回答用户</div></div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-title"><span>3. 模型第二轮决定：直接用绝对路径跑脚本</span><span class="pill-tag pill-green">阶段 3 · 一次命中</span></div>
+        <div class="state-block">
+          <h4><span>真实 Tool Call #2 &amp; Tool Result</span></h4>
+          <div class="state-pre">TOOL CALL: bash({
+  "command": "python3 /Users/you/.agents/skills/repo-stats/scripts/stats.py ."
+})
+
+TOOL RESULT (is_error=False):
+  STATS_OK files=2 lines=5</div>
+        </div>
+        <div class="note-box green" style="margin-top:9px;">
+          <strong>看关键细节：</strong><br/>
+          • 脚本路径：自动把相对路径 <code>scripts/stats.py</code> 换成了 Skill 文件夹下的绝对路径。<br/>
+          • 参数 <code>.</code>：仍然是当前项目目录，统计的正是当前项目的 <code>app.py</code> 和 <code>notes.txt</code>。<br/>
+          • 模型从未去读 <code>stats.py</code> 的源码——0 token 浪费！
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>4. 最终打印到用户终端的回答</span><span class="pill-tag pill-green">退出码 0</span></div>
+        <div class="screen-mock">Using the repo-stats skill script on this folder:
+
+<span class="ok">STATS_OK files=2 lines=5</span>
+
+The project (...) contains:
+
+- Files: 2 (`app.py`, `notes.txt`)
+- Lines: 5</div>
+        <div class="note-box" style="margin-top:10px;">
+          <strong>再回头看一眼三层分工：</strong><br/>
+          整个过程里，<code>agent_loop.py</code> 只执行了两次再普通不过的 <code>read</code> 和 <code>bash</code> 工具调用。Skill 完全靠“清晰的提示词 + 干净的文件发现”就跑起来了，没有增加任何复杂的工具协议。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 10: Benchmark + Interview Q&A -->
+  <section class="slide" id="slide-9">
+    <div class="slide-head">
+      <div>
+        <h1>第 10 步：把那句提示改回 pi 原话会怎样？+ 大厂面试高频 3 问</h1>
+        <div class="sub">Spec #79 用 <code>deepseek-flash</code> 真跑了各 20 次实验，数据说话；右边是这次改动背后最值钱的 3 个工程设计点。</div>
+      </div>
+    </div>
+    <div class="grid-wide-left">
+      <div class="card">
+        <div class="card-title"><span>相对路径提示词对比（同任务各跑 20 次实测）</span><span class="pill-tag pill-blue">真实实验数据</span></div>
+        <div class="exp-box win">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:var(--green);">gcode 直白写法（现用）</strong>
+            <span class="pill-tag pill-green">20 / 20 一次找对</span>
+          </div>
+          <div class="exp-quote">A relative path in a skill, such as scripts/run.py, starts at the folder of its SKILL.md, not at the current folder. Use absolute paths in tool calls.</div>
+          <div class="bar-row"><span>自己打开了 SKILL.md</span><div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--green)"></div></div><span style="font-family:var(--mono);text-align:right">20 / 20</span></div>
+          <div class="bar-row"><span>先在项目目录找错脚本</span><div class="bar-track"><div class="bar-fill" style="width:0%;background:var(--rose)"></div></div><span style="font-family:var(--mono);text-align:right">0 / 20</span></div>
+          <div class="bar-row"><span>最终根本没跑成脚本</span><div class="bar-track"><div class="bar-fill" style="width:0%;background:var(--amber)"></div></div><span style="font-family:var(--mono);text-align:right">0 / 20</span></div>
+        </div>
+
+        <div class="exp-box lose">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:var(--rose);">pi 原话（对照组）</strong>
+            <span class="pill-tag pill-rose">9 次先找错 · 2 次失败</span>
+          </div>
+          <div class="exp-quote">Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in tool calls.</div>
+          <div class="bar-row"><span>自己打开了 SKILL.md</span><div class="bar-track"><div class="bar-fill" style="width:100%;background:var(--green)"></div></div><span style="font-family:var(--mono);text-align:right">20 / 20</span></div>
+          <div class="bar-row"><span>先在项目目录找错脚本</span><div class="bar-track"><div class="bar-fill" style="width:45%;background:var(--rose)"></div></div><span style="font-family:var(--mono);text-align:right">9 / 20</span></div>
+          <div class="bar-row"><span>最终根本没跑成脚本</span><div class="bar-track"><div class="bar-fill" style="width:10%;background:var(--amber)"></div></div><span style="font-family:var(--mono);text-align:right">2 / 20</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>面试被问到「你怎么做 Skill 系统」，直接答这 3 点</span></div>
+        <div class="qa-card">
+          <h4>1. 为什么不把 Skill 全文塞进系统提示词？</h4>
+          <p>用<strong>渐进式披露</strong>：启动只注入「名字 + 简介 + 路径」控制上下文开销；需要时由模型按需 <code>read</code> 正文、<code>bash</code> 跑脚本。同时按文件夹名固定排序，保证系统提示词字节不变以命中 <strong>Prompt Cache</strong>。</p>
+        </div>
+        <div class="qa-card">
+          <h4>2. 为什么复用普通 <code>read</code>，不单独造 <code>skill</code> 工具？</h4>
+          <p>gcode 的 <code>read</code> 上限够大（2000 行 / 50 KB）且无权限弹窗，复用 <code>read</code> 能让中层 <code>agent</code> 完全通用、不知道 Skill；没有历史文件强绑定，以后想换专门工具随时能换。</p>
+        </div>
+        <div class="qa-card">
+          <h4>3. 多层目录与容错怎么设计？</h4>
+          <p>从当前目录逐层走到 <code>.git</code> 再到 <code>~/.agents/skills</code>，最近同名优先（隐藏项先占位再过滤，防止个人同名项漏出）；单个坏文件只跳过自己并报清行号，Print Mode 走 <code>stderr</code>、TUI 只上屏不污染对话历史。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const dotsNav = document.getElementById('dotsNav');
+  const stepCount = document.getElementById('stepCount');
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const themeBtn = document.getElementById('themeBtn');
+  let step = 0;
+
+  slides.forEach((_, i) => {
+    const b = document.createElement('button');
+    b.className = 'dot-step';
+    b.textContent = String(i + 1);
+    b.title = `跳到第 ${i + 1} 步`;
+    b.addEventListener('click', () => showStep(i));
+    dotsNav.appendChild(b);
+  });
+  const dotBtns = Array.from(dotsNav.querySelectorAll('.dot-step'));
+
+  function showStep(n) {
+    step = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, i) => s.classList.toggle('active', i === step));
+    dotBtns.forEach((b, i) => {
+      b.classList.toggle('active', i === step);
+      b.classList.toggle('done', i < step);
+    });
+    stepCount.textContent = `${step + 1} / ${slides.length}`;
+    prevBtn.disabled = step === 0;
+    nextBtn.disabled = step === slides.length - 1;
+  }
+  prevBtn.addEventListener('click', () => showStep(step - 1));
+  nextBtn.addEventListener('click', () => showStep(step + 1));
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+      e.preventDefault();
+      showStep(step + 1);
+    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+      e.preventDefault();
+      showStep(step - 1);
+    } else if (e.key === 'Home') {
+      showStep(0);
+    } else if (e.key === 'End') {
+      showStep(slides.length - 1);
+    }
+  });
+
+  // Theme toggle (defaults to system preference)
+  const root = document.documentElement;
+  function currentTheme() {
+    if (root.dataset.theme) return root.dataset.theme;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  function syncThemeLabel() {
+    themeBtn.textContent = currentTheme() === 'dark' ? '切浅色' : '切深色';
+  }
+  themeBtn.addEventListener('click', () => {
+    root.dataset.theme = currentTheme() === 'dark' ? 'light' : 'dark';
+    syncThemeLabel();
+  });
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeLabel);
+  syncThemeLabel();
+
+  // Interactive glossary for all dashed-underline tokens
+  const glossary = {
+    project_folders: '抽到 paths.py 的共用函数：从 .git 项目根目录一路往下排到当前目录 cwd；如果没有 git，就只返回 [cwd]。',
+    parents: 'Path 自带属性：列出某个路径上面所有的父文件夹（例如 /work/project/shop → /work/project → /work → /）。',
+    _skill_roots: 'skills.py 里的辅助函数：按从近到远列出真实存在且去重后的 .agents/skills 文件夹。',
+    reversed: 'Python 自带函数：把列表反过来遍历。这样离当前目录最近的文件夹排最前面，同名时自然先赢。',
+    is_dir: 'Path 自带方法：判断是不是目录；如果是软链接，会自动顺着链接去看目标是不是目录。',
+    resolve: 'Path 自带方法：把软链接和相对路径还原成唯一的真实物理路径，防止在 ~ 启动时把同一个目录扫两遍。',
+    load_skills: 'skills.py 的总入口函数：扫描所有目录，返回两样东西——(找到的 Skill 列表, 坏文件警告列表)。',
+    seen_names: 'Python 的 set（不重复集合）：记录已经出现过的 Skill 名字，实现“同名只留离当前目录最近的第一个”。',
+    sorted: 'Python 自带排序函数：按文件夹名排好序，确保每次启动拼出的系统提示词一模一样，命中 Prompt Cache。',
+    _read_skill: '解析单个 SKILL.md：读文本、切 YAML、校验 description、构建 Skill 对象；只要有问题就抛 _SkipSkill。',
+    _SkipSkill: '我们自己定义的小异常类：只在坏文件时抛出并带回原因，外层捕获后只跳过这一个文件，不影响其他 Skill。',
+    read_text: 'Path 自带读文件方法。utf-8-sig 会自动去掉文件开头的 BOM 标记，errors="replace" 让坏字节变成  而不崩溃。',
+    FRONTMATTER: '正则常量：匹配文件最开头两行 --- 之间的 YAML 文本块（要求 --- 独占一行，避免正文里的 --- 误触发）。',
+    safe_load: 'PyYAML 的安全解析函数：把 YAML 字符串变成 Python 字典，只读纯数据，绝不执行文件里藏的恶意代码。',
+    escape: 'Python 标准库 xml.sax.saxutils.escape：把 & < > 转义成 &amp; &lt; &gt;，防止 Skill 描述里的尖括号弄坏 XML 标签。',
+    stderr: '标准错误输出口：专门放警告和错误。这样脚本用管道接 stdout 时，只会拿到模型的纯回答，不会被警告打乱。',
+    _OpenedSession: '我们定义的小数据类：打包 (旧消息列表, 警告列表) 放进队列，保证界面一定先画完旧消息，再在下面画警告。'
+  };
+  document.querySelectorAll('.tok').forEach(el => {
+    const key = el.dataset.tok;
+    if (glossary[key]) el.title = glossary[key];
+    el.addEventListener('click', () => {
+      const slide = el.closest('.slide');
+      const bar = slide && slide.querySelector('[data-gloss]');
+      if (bar && glossary[key]) {
+        bar.innerHTML = `<strong>${key}</strong><span>${glossary[key]}</span>`;
+      }
+    });
+  });
+
+  showStep(0);
+</script>
+</body>
+</html>
