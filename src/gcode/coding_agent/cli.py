@@ -22,8 +22,7 @@ def main() -> int:
     parser.add_argument(
         "prompt",
         nargs="?",
-        help="what you want gcode to do (default: open a conversation). "
-        "Text from a file or a pipe goes below it, or is the prompt itself",
+        help="what you want gcode to do (default: open a conversation)",
     )
     parser.add_argument(
         "-p",
