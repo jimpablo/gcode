@@ -35,11 +35,15 @@ def test_shows_its_help(gcode: Gcode, option: str):
     assert result.stderr == ""
 
 
-def test_help_has_no_colors_in_a_terminal(gcode: Gcode):
+def test_help_fits_the_terminal_and_has_no_colors(gcode: Gcode):
+    # This terminal has 100 columns. Without a terminal, gcode takes 80.
     terminal = Terminal(gcode, "--help")
 
     assert terminal.wait_for_exit() == 0
-    assert terminal.output == HELP.replace("\n", "\r\n")
+    one_line = HELP.replace(
+        "--print for\nnon-interactive", "--print for non-interactive"
+    )
+    assert terminal.output == one_line.replace("\n", "\r\n")
 
 
 def test_wrong_option_shows_the_short_usage_without_colors(gcode: Gcode):

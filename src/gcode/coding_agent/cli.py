@@ -3,7 +3,9 @@
 import argparse
 import asyncio
 import errno
+import shutil
 import sys
+import textwrap
 from importlib.metadata import version
 from pathlib import Path
 
@@ -14,11 +16,13 @@ from gcode.coding_agent.session_manager import SessionError, SessionManager
 
 USAGE = "Usage: gcode [options] [command] [prompt]\n"
 
-# One short line for each option. The details are in the README.
-HELP = f"""{USAGE}
-gcode - starts an interactive session by default, use -p/--print for
-non-interactive output
+DESCRIPTION = (
+    "gcode - starts an interactive session by default, "
+    "use -p/--print for non-interactive output"
+)
 
+# One short line for each option. The details are in the README.
+ARGUMENTS = """\
 Arguments:
   prompt           Your prompt
 
@@ -41,7 +45,10 @@ class _Parser(argparse.ArgumentParser):
         return USAGE
 
     def format_help(self) -> str:
-        return HELP
+        # Only this sentence can be too long for one line
+        columns = shutil.get_terminal_size().columns
+        description = textwrap.fill(DESCRIPTION, columns, break_on_hyphens=False)
+        return f"{USAGE}\n{description}\n\n{ARGUMENTS}"
 
 
 def main() -> int:
