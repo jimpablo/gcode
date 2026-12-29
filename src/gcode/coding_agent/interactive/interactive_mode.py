@@ -57,10 +57,17 @@ class _OpenedSession:
 
 
 async def run_interactive_mode(
-    session: AgentSession, cwd: Path, prompt: str | None, *, keeps_model: bool
+    session: AgentSession,
+    cwd: Path,
+    prompt: str | None,
+    *,
+    keeps_model: bool,
+    keeps_effort: bool,
 ) -> int:
     """Hold the conversation until the user quits. Return the exit code."""
-    app = InteractiveMode(session, cwd, prompt, keeps_model=keeps_model)
+    app = InteractiveMode(
+        session, cwd, prompt, keeps_model=keeps_model, keeps_effort=keeps_effort
+    )
     # Another program that wants gcode to end, and a closed terminal window. Ctrl+C is a
     # key here, so SIGINT too can only come from another program.
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -136,13 +143,16 @@ class InteractiveMode(App[None], inherit_bindings=False):
         prompt: str | None,
         *,
         keeps_model: bool,
+        keeps_effort: bool,
     ) -> None:
         """`prompt` is the first message, from the command line. With `keeps_model`, the
-        user has also picked the Model there, and the list of gcode -r keeps it."""
+        user has also picked the Model there, and the list of gcode -r keeps it. The
+        same goes for `keeps_effort`."""
         super().__init__()
         self._cwd = cwd
         self._first_prompt = prompt
         self._keeps_model = keeps_model
+        self._keeps_effort = keeps_effort
         # What the screen still has to draw. A text is an error to show to the user, and
         # _OpenedSession takes the place of the conversation on the screen.
         self._events: asyncio.Queue[AgentEvent | _OpenedSession | Exception | str]
@@ -191,8 +201,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
             # Do what happens when the user pastes it and presses Enter
             prompt_input.insert(clean_text(self._first_prompt))
             self._handle_key("enter")
-        # From now on, /resume goes on with the Model of the picked Session
-        self._keeps_model = False
+        # From now on, /resume goes on with the Model and the Effort of the picked Session
+        self._keeps_model = self._keeps_effort = False
 
     def leave(self, return_code: int = 0) -> None:
         # Drawing has to end first. From exit() on, Textual allows no new widgets, and
@@ -310,20 +320,23 @@ class InteractiveMode(App[None], inherit_bindings=False):
             self._show_error(str(error))
             return
         choices = [_describe(session) for session in sessions]
-        # Not the one at the time of the pick: the list stays open after the start
-        keeps_model = self._keeps_model
+        # Not the ones at the time of the pick: the list stays open after the start
+        keeps_model, keeps_effort = self._keeps_model, self._keeps_effort
         self.query_one(Picker).open(
-            choices, 0, lambda index: self._resume(sessions[index].path, keeps_model)
+            choices,
+            0,
+            lambda index: self._resume(sessions[index].path, keeps_model, keeps_effort),
         )
 
-    def _resume(self, path: Path, keeps_model: bool) -> None:
+    def _resume(self, path: Path, keeps_model: bool, keeps_effort: bool) -> None:
         try:
             manager = SessionManager.open(path, self._cwd, "interactive")
         except (SessionError, OSError) as error:
             self._show_error(str(error))
             return
         self._change_session(manager)
-        self._session.effort = manager.last_effort
+        if not keeps_effort:
+            self._session.effort = manager.last_effort
         if keeps_model:
             return
         try:

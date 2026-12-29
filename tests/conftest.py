@@ -18,7 +18,7 @@ from fake_server import FakeServer
 from faux import Faux
 from tui import Tui, run_tui
 
-from gcode.ai.types import Message
+from gcode.ai.types import Effort, Message
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.interactive.conversation import Conversation
 from gcode.coding_agent.interactive.interactive_mode import InteractiveMode
@@ -39,6 +39,7 @@ class OpenTui(Protocol):
         *,
         go_on: bool = False,
         model: str | None = None,
+        effort: Effort | None = None,
     ) -> AbstractAsyncContextManager[Tui]:
         """Open the TUI like gcode "prompt". With `go_on`, do it like gcode -c, and with
         `model` like gcode --model."""
@@ -294,19 +295,27 @@ def open_tui(
     gcode.write_models({"fake": provider(server, "model")})
 
     def open_it(
-        prompt: str | None = None, *, go_on: bool = False, model: str | None = None
+        prompt: str | None = None,
+        *,
+        go_on: bool = False,
+        model: str | None = None,
+        effort: Effort | None = None,
     ) -> AbstractAsyncContextManager[Tui]:
         start = SessionManager.continue_last if go_on else SessionManager
         manager = start(gcode.project, "interactive")
         session = AgentSession(
             select_model(model or manager.last_model),
-            manager.last_effort,
+            effort or manager.last_effort,
             gcode.project,
             manager,
         )
         return run_tui(
             InteractiveMode(
-                session, gcode.project, prompt, keeps_model=model is not None
+                session,
+                gcode.project,
+                prompt,
+                keeps_model=model is not None,
+                keeps_effort=effort is not None,
             )
         )
 

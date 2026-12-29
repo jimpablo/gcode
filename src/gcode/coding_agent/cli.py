@@ -128,7 +128,11 @@ def main() -> int:
 
             return asyncio.run(
                 run_interactive_mode(
-                    session, cwd, prompt or None, keeps_model=args.model is not None
+                    session,
+                    cwd,
+                    prompt or None,
+                    keeps_model=args.model is not None,
+                    keeps_effort=args.effort is not None,
                 )
             )
         return asyncio.run(run_print_mode(session, prompt))

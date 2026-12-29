@@ -57,7 +57,7 @@ Without `--model`, gcode uses the first model in `models.json`, or with `-c` or 
 
 When you leave a conversation, gcode prints the command that opens it again, such as `gcode --resume af67620e`. `-r` needs the ID when you add a prompt or use `-p`.
 
-Without `--effort`, the provider decides how hard the model thinks. With `-c`, the last effort of that conversation counts. Not every model takes every level: if a provider refuses one, gcode shows its error.
+Without `--effort`, the provider decides how hard the model thinks. With `-c` or `-r`, the last effort of that conversation counts. Not every model takes every level: if a provider refuses one, gcode shows its error.
 
 gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 
