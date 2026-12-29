@@ -12,7 +12,7 @@ from gcode.ai.stream import stream
 from gcode.ai.types import Message, Model
 from gcode.coding_agent.context_files import load_context_files
 from gcode.coding_agent.session_manager import SessionManager
-from gcode.coding_agent.skills import load_skills
+from gcode.coding_agent.skills import expand_skill_message, load_skills
 from gcode.coding_agent.system_prompt import build_system_prompt
 from gcode.coding_agent.tools.bash import create_bash_tool
 from gcode.coding_agent.tools.edit import create_edit_tool
@@ -43,6 +43,7 @@ class AgentSession:
             self._system_prompt,
             self.tools,
             messages=session_manager.messages,
+            prepare_user_message=lambda text: expand_skill_message(text, skills),
         )
         self._agent.subscribe(self._handle_agent_event)
         self._listeners: list[AgentEventSink] = []

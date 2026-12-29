@@ -23,14 +23,15 @@ async def test_quit_leaves_gcode(open_tui: OpenTui, server: FakeServer):
     assert server.requests == []
 
 
-@pytest.mark.parametrize("text", ["/qiut", "/", "/Users"])
+@pytest.mark.parametrize("text", ["/qiut", "/", "/Users", "/skill"])
 async def test_unknown_command_says_which_ones_there_are(
     open_tui: OpenTui, server: FakeServer, text: str
 ):
     async with open_tui() as tui:
         await tui.send(text)
         await tui.wait_for(
-            f"Error: Unknown command {text}. Commands: /new, /resume, /model, /quit"
+            f"Error: Unknown command {text}. "
+            "Commands: /new, /resume, /model, /quit, /skill:name"
         )
         assert tui.is_open
 

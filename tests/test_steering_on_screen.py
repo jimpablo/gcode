@@ -4,11 +4,8 @@ import os
 import threading
 
 import pytest
-from conftest import Gcode, OpenTui, asked, read_session, session_path
+from conftest import WAIT_FOR_GO, Gcode, OpenTui, asked, read_session, session_path
 from fake_server import FakeServer
-
-# Runs until the test writes the file "go"
-WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finished"
 
 
 async def test_message_goes_in_after_the_turn(

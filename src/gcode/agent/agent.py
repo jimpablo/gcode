@@ -13,6 +13,7 @@ from gcode.agent.types import (
     BeforeToolCall,
     MessageEndEvent,
     MessageStartEvent,
+    PrepareUserMessage,
     StreamFn,
     TurnEndEvent,
 )
@@ -28,6 +29,7 @@ class Agent:
         tools: Sequence[AgentTool],
         before_tool_call: BeforeToolCall | None = None,
         messages: Sequence[Message] = (),
+        prepare_user_message: PrepareUserMessage | None = None,
     ) -> None:
         # The conversation goes on after these
         self.messages = list(messages)
@@ -40,6 +42,7 @@ class Agent:
         self._system_prompt = system_prompt
         self._tools = tools
         self._before_tool_call = before_tool_call
+        self._prepare_user_message = prepare_user_message
         self._listeners: list[AgentEventSink] = []
         # The Steering Messages that were still waiting when their Run ended. They have a
         # list of their own, or the next Run would get them.
@@ -90,10 +93,15 @@ class Agent:
         messages, self._left_over = self._left_over, []
         return messages
 
+    def _make_user_message(self, text: str) -> UserMessage:
+        if self._prepare_user_message:
+            text = self._prepare_user_message(text)
+        return UserMessage(content=text)
+
     def _take_steering_message(self) -> UserMessage | None:
         if not self.steering_messages:
             return None
-        return UserMessage(content=self.steering_messages.pop(0))
+        return self._make_user_message(self.steering_messages.pop(0))
 
     async def _run_loop(self, text: str, model: Model) -> None:
         # Set it here, so that even the first listener can abort the Run
@@ -101,7 +109,7 @@ class Agent:
         self.is_running = True
         try:
             await run_agent_loop(
-                UserMessage(content=text),
+                self._make_user_message(text),
                 # A copy, because the loop adds the new messages itself
                 list(self.messages),
                 model,

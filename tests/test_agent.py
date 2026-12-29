@@ -1058,3 +1058,57 @@ def test_agent_says_which_steering_messages_wait(faux: Faux):
     asyncio.run(agent.prompt("Go", faux.model))
 
     assert waiting == [[], ["second"], []]
+
+
+def test_prepare_user_message_runs_only_when_a_message_goes_in(faux: Faux):
+    faux.call_tools(("echo", {"text": "Hello"}))
+    faux.say("Done")
+    seen: list[str] = []
+    waiting: list[str] = []
+
+    def prepare(text: str) -> str:
+        seen.append(text)
+        return f"[{text}]"
+
+    agent = Agent(
+        faux.stream,
+        "",
+        [echo_tool(say_it_back)],
+        prepare_user_message=prepare,
+    )
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "tool_execution_start":
+            agent.steer("later")
+            waiting.extend(agent.steering_messages)
+            assert seen == ["Go"]
+
+    agent.subscribe(listen)
+    asyncio.run(agent.prompt("Go", faux.model))
+
+    assert waiting == ["later"]
+    assert seen == ["Go", "later"]
+    asked = [m.content for m in faux.contexts[1].messages if m.role == "user"]
+    assert asked == ["[Go]", "[later]"]
+
+
+def test_prepare_user_message_skips_a_steering_message_that_comes_back(faux: Faux):
+    faux.get_stuck("Hel")
+    seen: list[str] = []
+
+    def prepare(text: str) -> str:
+        seen.append(text)
+        return f"[{text}]"
+
+    agent = Agent(faux.stream, "", [], prepare_user_message=prepare)
+
+    def listen(event: AgentEvent) -> None:
+        if event.type == "message_update":
+            agent.steer("later")
+            agent.abort()
+
+    agent.subscribe(listen)
+    asyncio.run(agent.prompt("Go", faux.model))
+
+    assert seen == ["Go"]
+    assert agent.take_back_steering_messages() == ["later"]
