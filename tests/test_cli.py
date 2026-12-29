@@ -12,17 +12,18 @@ gcode - starts an interactive session by default, use -p/--print for
 non-interactive output
 
 Arguments:
-  prompt           Your prompt
+  prompt             Your prompt
 
 Options:
-  -p, --print      Print response and exit (useful for pipes)
-  -c, --continue   Continue the most recent conversation in this folder
-  --model <model>  Model for the current session (see "gcode models")
-  -v, --version    Output the version number
-  -h, --help       Display help
+  -p, --print        Print response and exit (useful for pipes)
+  -c, --continue     Continue the most recent conversation in this folder
+  -r, --resume [id]  Resume a conversation by ID, or pick one from a list
+  --model <model>    Model for the current session (see "gcode models")
+  -v, --version      Output the version number
+  -h, --help         Display help
 
 Commands:
-  models           List your models
+  models             List your models
 """
 
 

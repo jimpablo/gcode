@@ -34,9 +34,14 @@ WAIT_FOR_GO = "echo started; while [ ! -e go ]; do sleep 0.01; done; echo finish
 
 class OpenTui(Protocol):
     def __call__(
-        self, prompt: str | None = None, *, go_on: bool = False
+        self,
+        prompt: str | None = None,
+        *,
+        go_on: bool = False,
+        model: str | None = None,
     ) -> AbstractAsyncContextManager[Tui]:
-        """Open the TUI like gcode "prompt". With `go_on`, do it like gcode -c."""
+        """Open the TUI like gcode "prompt". With `go_on`, do it like gcode -c, and with
+        `model` like gcode --model."""
         ...
 
 
@@ -130,6 +135,26 @@ def write_lines(path: Path, lines: list[dict[str, Any]]) -> None:
     """Replace a Session with these lines."""
     text = "".join(json.dumps(line) + "\n" for line in lines)
     path.write_text(text, encoding="utf-8")
+
+
+def save_session(
+    gcode: Gcode, server: FakeServer, prompt: str, reply: str = "Hello.", *options: str
+) -> Path:
+    """Do one Run in Print Mode, and return the file of its new Session."""
+    before = set(gcode.settings.glob("sessions/*/*.jsonl"))
+    server.say(reply)
+    assert gcode.run(*options, prompt).returncode == 0
+    (path,) = set(gcode.settings.glob("sessions/*/*.jsonl")) - before
+    return path
+
+
+def assert_refused(result: subprocess.CompletedProcess[str], reason: str) -> None:
+    """Check for a short error. The fake server checks that the model is not asked."""
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.startswith("Error: ")
+    assert reason in result.stderr
+    assert result.stderr.count("\n") == 1
 
 
 def write_skill(folder: Path, text: str) -> Path:
@@ -269,12 +294,17 @@ def open_tui(
     gcode.write_models({"fake": provider(server, "model")})
 
     def open_it(
-        prompt: str | None = None, *, go_on: bool = False
+        prompt: str | None = None, *, go_on: bool = False, model: str | None = None
     ) -> AbstractAsyncContextManager[Tui]:
         start = SessionManager.continue_last if go_on else SessionManager
         manager = start(gcode.project, "interactive")
-        model = select_model(manager.last_model)
-        session = AgentSession(model, gcode.project, manager)
-        return run_tui(InteractiveMode(session, gcode.project, prompt))
+        session = AgentSession(
+            select_model(model or manager.last_model), gcode.project, manager
+        )
+        return run_tui(
+            InteractiveMode(
+                session, gcode.project, prompt, keeps_model=model is not None
+            )
+        )
 
     return open_it

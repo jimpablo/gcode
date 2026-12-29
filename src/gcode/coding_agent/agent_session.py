@@ -54,6 +54,11 @@ class AgentSession:
         return self._agent.messages
 
     @property
+    def session_id(self) -> str | None:
+        """The ID for gcode -r. None before the first Run."""
+        return self._session_manager.session_id
+
+    @property
     def is_running(self) -> bool:
         """True while a Run is going on. Only the Agent knows, so ask here every time."""
         return self._agent.is_running
