@@ -411,6 +411,7 @@ def test_says_where_gcode_crashed(gcode: Gcode, server: FakeServer):
         [sys.executable, "-c", BROKEN_GCODE, "Say hi"],
         cwd=gcode.cwd,
         env=gcode.env,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=30,

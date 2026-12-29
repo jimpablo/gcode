@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import errno
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -66,11 +67,13 @@ def main() -> int:
             for name in list_models():
                 print(name)
             return 0
-        # Only a conversation can start without a prompt. A blank one is a mistake, such
-        # as an empty variable in a script.
-        missing = args.prompt is None and not interactive
+        # A blank prompt is a mistake, such as an empty variable in a script
         blank = args.prompt is not None and not args.prompt.strip()
-        if missing or blank:
+        text = "" if blank else _read_stdin()
+        # The prompt comes first: /skill:name only counts at the start of a message
+        prompt = "\n\n".join(part for part in (args.prompt, text) if part)
+        # Only a conversation can start without a prompt
+        if blank or not (prompt or interactive):
             print(
                 "Error: There is no prompt. "
                 'To open a conversation, run "gcode" in a terminal',
@@ -92,8 +95,27 @@ def main() -> int:
                 run_interactive_mode,
             )
 
-            return asyncio.run(run_interactive_mode(session, cwd, args.prompt))
-        return asyncio.run(run_print_mode(session, args.prompt))
+            return asyncio.run(run_interactive_mode(session, cwd, prompt or None))
+        return asyncio.run(run_print_mode(session, prompt))
     except (ConfigError, SessionError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        # Ctrl+C while gcode waits for the text. Later, the two modes handle it.
+        return 130
+
+
+def _read_stdin() -> str:
+    """Wait for all the text from a file or another command. A terminal has none."""
+    if not sys.stdin or sys.stdin.isatty():
+        return ""
+    try:
+        data = sys.stdin.buffer.read()
+    except OSError as error:
+        # On Linux, nohup leaves a stdin that is only open for writing
+        if error.errno == errno.EBADF:
+            return ""
+        raise
+    # Bad bytes are replaced, or every later request of the Session would fail. "sig"
+    # removes the invisible mark that some editors put at the start of a file.
+    return data.decode("utf-8-sig", errors="replace").strip()

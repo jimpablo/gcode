@@ -40,6 +40,8 @@ Start gcode in the directory where you want it to work:
 | `gcode` | Opens a conversation |
 | `gcode "fix the bug"` | Opens a conversation, and sends this first |
 | `gcode -p "fix the bug"` | Does one task, prints the answer, and exits |
+| `gcode < task.txt` | Takes the prompt from a file |
+| `git diff \| gcode "review this"` | Gives gcode the output of another command, below your prompt |
 | `gcode -c` | Goes on with the last conversation in this folder |
 | `gcode --model deepseek/deepseek-flash` | Picks a model |
 | `gcode models` | Lists your models |
@@ -47,6 +49,8 @@ Start gcode in the directory where you want it to work:
 | `gcode -h` | Shows all options |
 
 You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
+
+gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 
 In a conversation, you can type these commands:
 
