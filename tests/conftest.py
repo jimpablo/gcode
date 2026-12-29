@@ -163,6 +163,14 @@ def kill_while_a_command_runs(gcode: Gcode, server: FakeServer) -> Path:
     return started
 
 
+@pytest.fixture(autouse=True)
+def isolated_home(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Give every test a home folder of its own, so real Skills never leak in."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeServer]:
     # No proxy on the way to the fake server, for tests that do not start gcode

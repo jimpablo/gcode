@@ -12,6 +12,7 @@ from gcode.ai.stream import stream
 from gcode.ai.types import Message, Model
 from gcode.coding_agent.context_files import load_context_files
 from gcode.coding_agent.session_manager import SessionManager
+from gcode.coding_agent.skills import load_skills
 from gcode.coding_agent.system_prompt import build_system_prompt
 from gcode.coding_agent.tools.bash import create_bash_tool
 from gcode.coding_agent.tools.edit import create_edit_tool
@@ -33,7 +34,10 @@ class AgentSession:
             create_bash_tool(cwd, session_manager.create_output_file),
         ]
         context_files = load_context_files(cwd)
-        self._system_prompt = build_system_prompt(self.tools, cwd, context_files)
+        skills, self.warnings = load_skills(cwd)
+        self._system_prompt = build_system_prompt(
+            self.tools, cwd, context_files, skills
+        )
         self._agent = Agent(
             stream,
             self._system_prompt,

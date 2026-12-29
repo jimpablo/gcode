@@ -85,6 +85,10 @@ _Avoid_: tool output
 A file, such as `AGENTS.md`, that tells the model the rules of a project or of the user.
 _Avoid_: rules file, memory file
 
+**Skill**:
+A folder with written instructions for one kind of work. The model first sees only its name and description, and reads the rest when a task needs it.
+_Avoid_: plugin, command, prompt template
+
 ### Ways to use gcode
 
 **Print Mode**:

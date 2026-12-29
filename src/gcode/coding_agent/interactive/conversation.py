@@ -46,7 +46,9 @@ class Conversation(VerticalScroll, can_focus=False):
         # Stay at the end, unless the user scrolls up
         self.anchor()
 
-    async def show(self, messages: Sequence[Message]) -> None:
+    async def show(
+        self, messages: Sequence[Message], warnings: Sequence[str] = ()
+    ) -> None:
         """Draw a whole conversation in place of the one that is on the screen."""
         self._unfinished = []
         self._preview = None
@@ -57,6 +59,8 @@ class Conversation(VerticalScroll, can_focus=False):
             await self.add_message(message)
         # gcode may have been killed while a tool was running
         self._mark_interrupted_tools()
+        for warning in warnings:
+            await self.mount(_line(f"Warning: {warning}", "warning"))
 
     async def show_preview(self, text: str) -> None:
         """Draw the text of a reply that is still arriving. `text` is all of it so far."""
