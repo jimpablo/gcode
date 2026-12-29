@@ -43,14 +43,18 @@ Start gcode in the directory where you want it to work:
 | `gcode < task.txt` | Takes the prompt from a file |
 | `git diff \| gcode "review this"` | Gives gcode the output of another command, below your prompt |
 | `gcode -c` | Goes on with the last conversation in this folder |
+| `gcode -r` | Lists the old conversations of this folder, to go on with one |
+| `gcode -r af67620e` | Goes on with the conversation that has this ID |
 | `gcode --model deepseek/deepseek-flash` | Picks a model |
 | `gcode models` | Lists your models |
 | `gcode -v` | Shows the version |
 | `gcode -h` | Shows all options |
 
-You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
+You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--resume`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
 
-Without `--model`, gcode uses the first model in `models.json`, or with `-c` the last model of that conversation.
+Without `--model`, gcode uses the first model in `models.json`, or with `-c` or `-r` the last model of that conversation.
+
+When you leave a conversation, gcode prints the command that opens it again, such as `gcode -r af67620e`. To add a prompt, or to use `-p`, `-r` needs the ID.
 
 gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 

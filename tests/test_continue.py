@@ -2,7 +2,6 @@
 
 import json
 import signal
-import subprocess
 import threading
 from pathlib import Path
 from typing import Any
@@ -11,6 +10,7 @@ from conftest import (
     GCODE,
     Gcode,
     asked,
+    assert_refused,
     kill_while_a_command_runs,
     provider,
     read_session,
@@ -21,15 +21,6 @@ from conftest import (
 from fake_server import FakeServer
 
 VERSION_1 = Path(__file__).parent / "sessions" / "version-1.jsonl"
-
-
-def assert_refused(result: subprocess.CompletedProcess[str], reason: str) -> None:
-    """Check for a short error. The fake server checks that the model is not asked."""
-    assert result.returncode == 1
-    assert result.stdout == ""
-    assert result.stderr.startswith("Error: ")
-    assert reason in result.stderr
-    assert result.stderr.count("\n") == 1
 
 
 def test_model_knows_the_conversation_so_far(gcode: Gcode, server: FakeServer):

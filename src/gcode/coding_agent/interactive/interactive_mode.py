@@ -30,7 +30,7 @@ from gcode.coding_agent.session_manager import (
     SessionError,
     SessionInfo,
     SessionManager,
-    find_sessions,
+    list_sessions,
 )
 from gcode.coding_agent.skills import SKILL_PREFIX, shorten_skill_message
 
@@ -68,7 +68,11 @@ async def run_interactive_mode(
         asyncio.get_running_loop().add_signal_handler(number, leave)
     await app.run_async()
     # After a bug, Textual has set it to 1 and printed the error
-    return app.return_code or 0
+    return_code = app.return_code or 0
+    # Only for a user who has left. After a signal, maybe nobody is there to read it.
+    if return_code == 0 and app.session_id:
+        print(f"To resume this conversation:\ngcode -r {app.session_id}")
+    return return_code
 
 
 class InteractiveMode(App[None], inherit_bindings=False):
@@ -150,6 +154,11 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._arrived = ""
         # Started by a Ctrl+C that had nothing else to do. The next one then quits.
         self._quit_offer: Stopwatch | None = None
+
+    @property
+    def session_id(self) -> str | None:
+        """The ID of the Session that is open. None before its first Run."""
+        return self._session.session_id
 
     def compose(self) -> ComposeResult:
         yield Conversation(self._session.tools)
@@ -281,12 +290,9 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     def _open_session_list(self) -> None:
         try:
-            sessions = list(find_sessions(self._cwd))
-        except OSError as error:
+            sessions = list_sessions(self._cwd)
+        except (SessionError, OSError) as error:
             self._show_error(str(error))
-            return
-        if not sessions:
-            self._show_error(f"There is no conversation to go back to in {self._cwd}")
             return
         choices = [_describe(session) for session in sessions]
         self.query_one(Picker).open(

@@ -37,7 +37,8 @@ def test_quit_stops_the_run_first(gcode: Gcode, server: FakeServer):
 
     assert terminal.wait_for_exit() == 0
     assert_run_was_stopped(gcode)
-    assert LEFT_FULL_SCREEN in terminal.output
+    _, after = terminal.output.split(LEFT_FULL_SCREEN)
+    assert "To resume this conversation:" in after
 
 
 def test_sigterm_stops_the_run_first(gcode: Gcode, server: FakeServer):
@@ -50,6 +51,7 @@ def test_sigterm_stops_the_run_first(gcode: Gcode, server: FakeServer):
     assert terminal.wait_for_exit() == 128 + signal.SIGTERM
     assert_run_was_stopped(gcode)
     assert LEFT_FULL_SCREEN in terminal.output
+    assert "To resume" not in terminal.output
 
 
 def test_closed_window_stops_the_run_first(gcode: Gcode, server: FakeServer):
@@ -90,6 +92,7 @@ def test_bug_in_the_screen_stops_the_run_first(gcode: Gcode, server: FakeServer)
     # The error comes after the full screen, or nobody could read it
     _, after = terminal.output.split(LEFT_FULL_SCREEN)
     assert "a bug in the screen" in after
+    assert "To resume" not in after
 
 
 def test_leaving_while_something_is_drawn_is_no_bug(gcode: Gcode, server: FakeServer):
