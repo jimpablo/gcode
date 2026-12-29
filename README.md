@@ -50,7 +50,7 @@ Start gcode in the directory where you want it to work:
 
 You can combine them, such as `gcode -p -c "now run it"`. The long forms are `--print`, `--continue`, `--version` and `--help`. In a pipe or in `$(...)`, gcode does the same as with `-p`. In a script, always write `-p`: a script that you start in a terminal would open a conversation.
 
-Without `--model`, gcode uses the first model in `models.json`. With `-c`, it uses the last model of that conversation.
+Without `--model`, gcode uses the first model in `models.json`, or with `-c` the last model of that conversation.
 
 gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 
