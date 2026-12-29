@@ -33,9 +33,7 @@ def set_time(path: Path, time: datetime) -> None:
 def choices(tui: Tui) -> list[str]:
     """What the list above the input offers, from top to bottom."""
     lines = [line.strip() for line in tui.lines]
-    start = lines.index(HINT) + 1
-    end = next(i for i in range(start, len(lines)) if lines[i].startswith("───"))
-    return lines[start:end]
+    return lines[lines.index(HINT) + 1 : tui.top_of_input]
 
 
 async def test_lists_the_sessions_of_this_folder(

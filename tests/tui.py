@@ -47,8 +47,12 @@ class Tui:
     @property
     def _end_of_talk(self) -> int:
         """The row of the line that says what gcode is doing. The input is below it."""
-        borders = [i for i, line in enumerate(self.lines) if line.startswith("───")]
-        return borders[0] - 1
+        return self.top_of_input - 1
+
+    @property
+    def top_of_input(self) -> int:
+        """The row of the line above the input. A list is right above it."""
+        return next(i for i, line in enumerate(self.lines) if line.startswith("───"))
 
     @property
     def picture(self) -> list[Strip]:

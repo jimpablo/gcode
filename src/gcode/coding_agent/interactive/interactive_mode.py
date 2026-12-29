@@ -56,7 +56,7 @@ def _is_command(text: str) -> bool:
 class _Command:
     """What a command such as /new says about itself in the list, and what it does."""
 
-    about: str
+    description: str
     run: Callable[[], None]
 
 
@@ -242,7 +242,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 picker.action_cursor_down()
             case "enter" if picker.is_open:
                 picker.action_select()
-            case "tab" if picker.uses_tab:
+            case "tab" if picker.is_open:
                 picker.action_tab()
             case "escape" if picker.is_open:
                 picker.close()
@@ -262,25 +262,28 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 # The user goes on typing, so the next Enter is for the input
                 picker.close()
                 if key not in PASTE_KEYS:
-                    # When the input has taken this key, and before the next key
-                    prompt_input.call_next(self._list_commands)
+                    # This waits until the input has the letter, but not for the next key
+                    prompt_input.call_next(self._list_commands, prompt_input.text)
                 return False
         return True
 
-    def _list_commands(self) -> None:
+    def _list_commands(self, text_before: str) -> None:
         """List the commands and Skills, when the user is typing the name of one."""
         typed = self.query_one(PromptInput).text
-        if not re.fullmatch(r"/\S*", typed):
+        # Not for a key that only moves the cursor
+        if typed == text_before or not typed.startswith("/"):
             return
-        abouts = {name: command.about for name, command in self._commands.items()}
+        descriptions = {
+            name: command.description for name, command in self._commands.items()
+        }
         for skill in self._session.skills:
-            # A description may have several lines
-            abouts[SKILL_PREFIX + skill.name] = clean_line(skill.description)
+            # It may have several lines
+            descriptions[SKILL_PREFIX + skill.name] = clean_line(skill.description)
         # A Skill is also found without "skill:"
-        short = {name: name.replace(SKILL_PREFIX, "/") for name in abouts}
+        short = {name: name.replace(SKILL_PREFIX, "/") for name in descriptions}
         names = [
             name
-            for name in abouts
+            for name in descriptions
             if name.startswith(typed) or short[name].startswith(typed)
         ]
         if not names:
@@ -289,7 +292,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         names.sort(key=lambda name: typed not in (name, short[name]))
         width = max(map(len, names))
         self.query_one(Picker).open(
-            [f"{name:<{width}}   {abouts[name]}" for name in names],
+            [f"{name:<{width}}   {descriptions[name]}" for name in names],
             0,
             lambda index: self._submit(names[index]),
             on_tab=lambda index: self._write(f"{names[index]} "),

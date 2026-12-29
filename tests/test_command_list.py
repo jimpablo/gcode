@@ -17,8 +17,8 @@ from tui import Tui
 
 def rows(tui: Tui) -> list[str]:
     """What the list above the input shows, from top to bottom."""
-    border = next(i for i, line in enumerate(tui.lines) if line.startswith("───"))
-    return [line.strip() for line in tui.lines[:border] if line.startswith("  /")]
+    lines = tui.lines[: tui.top_of_input]
+    return [line.strip() for line in lines if line.startswith("  /")]
 
 
 def names(tui: Tui) -> list[str]:
@@ -257,6 +257,20 @@ async def test_pasted_text_opens_no_list(open_tui: OpenTui):
         await tui.press("ctrl+v")
         assert "  /resume" in tui.lines
         assert names(tui) == []
+
+
+@pytest.mark.parametrize("key", ["left", "up", "down", "end", "tab"])
+async def test_only_a_change_of_the_text_opens_the_list(open_tui: OpenTui, key: str):
+    async with open_tui() as tui:
+        await tui.paste("/re")
+        await tui.press(key)
+        assert names(tui) == []
+        await tui.press("ctrl+c")
+        await tui.type("/re")
+        await tui.press("escape", key)
+        assert names(tui) == []
+        await tui.press("end", "backspace")
+        assert names(tui) == ["/resume"]
 
 
 async def test_new_and_resume_list_the_skills_of_that_moment(
