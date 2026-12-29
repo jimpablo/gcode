@@ -61,8 +61,9 @@ async def run_interactive_mode(
 ) -> int:
     """Hold the conversation until the user quits. Return the exit code."""
     app = InteractiveMode(session, cwd, prompt)
-    # Another program that wants gcode to end, and a closed terminal window
-    for number in (signal.SIGTERM, signal.SIGHUP):
+    # Another program that wants gcode to end, and a closed terminal window. Ctrl+C is a
+    # key here, so SIGINT too can only come from another program.
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         # Programs usually return this number after a signal
         leave = functools.partial(app.leave, return_code=128 + number)
         asyncio.get_running_loop().add_signal_handler(number, leave)

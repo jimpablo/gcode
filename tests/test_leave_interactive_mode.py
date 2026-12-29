@@ -40,14 +40,17 @@ def test_quit_stops_the_run_first(gcode: Gcode, server: FakeServer):
     assert "To resume this session:" in terminal.output_after_screen
 
 
-def test_sigterm_stops_the_run_first(gcode: Gcode, server: FakeServer):
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+def test_signal_stops_the_run_first(
+    gcode: Gcode, server: FakeServer, number: signal.Signals
+):
     gcode.write_models({"fake": provider(server, "model")})
     terminal = Terminal(gcode)
     start_command(terminal, gcode, server)
 
-    terminal.process.send_signal(signal.SIGTERM)
+    terminal.process.send_signal(number)
 
-    assert terminal.wait_for_exit() == 128 + signal.SIGTERM
+    assert terminal.wait_for_exit() == 128 + number
     assert_run_was_stopped(gcode)
     assert LEFT_FULL_SCREEN in terminal.output
     assert "To resume" not in terminal.output
