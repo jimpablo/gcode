@@ -19,7 +19,7 @@ from textual.widgets import Static
 
 from gcode.agent.types import AgentEvent, AutoRetryStartEvent
 from gcode.ai.stopwatch import Stopwatch
-from gcode.ai.types import Message
+from gcode.ai.types import EFFORTS, Effort, Message
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.interactive.clean_text import clean_line, clean_text
 from gcode.coding_agent.interactive.conversation import Conversation
@@ -57,10 +57,17 @@ class _OpenedSession:
 
 
 async def run_interactive_mode(
-    session: AgentSession, cwd: Path, prompt: str | None, *, keeps_model: bool
+    session: AgentSession,
+    cwd: Path,
+    prompt: str | None,
+    *,
+    keeps_model: bool,
+    keeps_effort: bool,
 ) -> int:
     """Hold the conversation until the user quits. Return the exit code."""
-    app = InteractiveMode(session, cwd, prompt, keeps_model=keeps_model)
+    app = InteractiveMode(
+        session, cwd, prompt, keeps_model=keeps_model, keeps_effort=keeps_effort
+    )
     # Another program that wants gcode to end, and a closed terminal window. Ctrl+C is a
     # key here, so SIGINT too can only come from another program.
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -136,13 +143,16 @@ class InteractiveMode(App[None], inherit_bindings=False):
         prompt: str | None,
         *,
         keeps_model: bool,
+        keeps_effort: bool,
     ) -> None:
         """`prompt` is the first message, from the command line. With `keeps_model`, the
-        user has also picked the Model there, and the list of gcode -r keeps it."""
+        user has also picked the Model there, and the list of gcode -r keeps it. The
+        same goes for `keeps_effort`."""
         super().__init__()
         self._cwd = cwd
         self._first_prompt = prompt
         self._keeps_model = keeps_model
+        self._keeps_effort = keeps_effort
         # What the screen still has to draw. A text is an error to show to the user, and
         # _OpenedSession takes the place of the conversation on the screen.
         self._events: asyncio.Queue[AgentEvent | _OpenedSession | Exception | str]
@@ -152,6 +162,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
             "/new": self._start_new_session,
             "/resume": self._open_session_list,
             "/model": self._open_model_list,
+            "/effort": self._open_effort_list,
             "/quit": self.leave,
         }
         # One for each message that was sent. When it starts a Run, the task ends with the
@@ -190,8 +201,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
             # Do what happens when the user pastes it and presses Enter
             prompt_input.insert(clean_text(self._first_prompt))
             self._handle_key("enter")
-        # From now on, /resume goes on with the Model of the picked Session
-        self._keeps_model = False
+        # From now on, /resume goes on with the Model and the Effort of the picked Session
+        self._keeps_model = self._keeps_effort = False
 
     def leave(self, return_code: int = 0) -> None:
         # Drawing has to end first. From exit() on, Textual allows no new widgets, and
@@ -286,10 +297,11 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._change_session(SessionManager(self._cwd, "interactive"))
 
     def _change_session(self, manager: SessionManager) -> None:
-        """Leave the current conversation for the one in `manager`. Keep the Model."""
+        """Leave this conversation for the one in `manager`. Keep Model and Effort."""
         # Only the old AgentSession has them, and the screen may be behind
         self._take_back_steering_messages()
-        self._open_session(AgentSession(self._session.model, self._cwd, manager))
+        old = self._session
+        self._open_session(AgentSession(old.model, old.effort, self._cwd, manager))
 
     def _open_session(self, session: AgentSession) -> None:
         """Go on with this AgentSession, and draw what it holds so far."""
@@ -308,19 +320,23 @@ class InteractiveMode(App[None], inherit_bindings=False):
             self._show_error(str(error))
             return
         choices = [_describe(session) for session in sessions]
-        # Not the one at the time of the pick: the list stays open after the start
-        keeps_model = self._keeps_model
+        # Not the ones at the time of the pick: the list stays open after the start
+        keeps_model, keeps_effort = self._keeps_model, self._keeps_effort
         self.query_one(Picker).open(
-            choices, 0, lambda index: self._resume(sessions[index].path, keeps_model)
+            choices,
+            0,
+            lambda index: self._resume(sessions[index].path, keeps_model, keeps_effort),
         )
 
-    def _resume(self, path: Path, keeps_model: bool) -> None:
+    def _resume(self, path: Path, keeps_model: bool, keeps_effort: bool) -> None:
         try:
             manager = SessionManager.open(path, self._cwd, "interactive")
         except (SessionError, OSError) as error:
             self._show_error(str(error))
             return
         self._change_session(manager)
+        if not keeps_effort:
+            self._session.effort = manager.last_effort
         if keeps_model:
             return
         try:
@@ -347,6 +363,18 @@ class InteractiveMode(App[None], inherit_bindings=False):
             self._session.model = select_model(name)
         except ConfigError as error:
             self._show_error(str(error))
+        self._show_footer()
+
+    def _open_effort_list(self) -> None:
+        choices = (None, *EFFORTS)
+        self.query_one(Picker).open(
+            [effort or "default" for effort in choices],
+            choices.index(self._session.effort),
+            lambda index: self._change_effort(choices[index]),
+        )
+
+    def _change_effort(self, effort: Effort | None) -> None:
+        self._session.effort = effort
         self._show_footer()
 
     def _send(self, text: str) -> None:
@@ -466,14 +494,17 @@ class InteractiveMode(App[None], inherit_bindings=False):
         widget.display = bool(lines)
 
     def _show_footer(self) -> None:
-        """Show the folder, the Model, and the tokens of this Session."""
+        """Show the folder, the Model, any Effort, and the tokens of this Session."""
         tokens = sum(
             message.usage.total
             for message in self._session.messages
             if message.role == "assistant"
         )
-        text = f"{self._cwd.name}   {self._session.model.name}   {tokens:,} tokens"
-        self.query_one("#footer", Static).update(clean_text(text))
+        parts = [self._cwd.name, self._session.model.name]
+        if self._session.effort:
+            parts.append(self._session.effort)
+        parts.append(f"{tokens:,} tokens")
+        self.query_one("#footer", Static).update(clean_text("   ".join(parts)))
 
 
 def _describe(session: SessionInfo) -> str:

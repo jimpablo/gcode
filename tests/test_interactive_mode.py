@@ -17,6 +17,7 @@ from gcode.ai.types import (
     AssistantMessage,
     AssistantMessageEvent,
     Context,
+    Effort,
     Model,
     StartEvent,
     TextDeltaEvent,
@@ -123,7 +124,7 @@ async def test_text_appears_when_the_model_thinks_again(
     open_tui: OpenTui, monkeypatch: pytest.MonkeyPatch
 ):
     async def stream(
-        model: Model, context: Context
+        model: Model, context: Context, effort: Effort | None
     ) -> AsyncIterator[AssistantMessageEvent]:
         reply = AssistantMessage(provider="fake", api=model.api, model=model.id)
         yield StartEvent(partial=reply)
@@ -145,7 +146,7 @@ async def test_a_crash_in_a_reply_does_not_mix_up_the_next_one(
     open_tui: OpenTui, faux: Faux, monkeypatch: pytest.MonkeyPatch
 ):
     async def crash(
-        model: Model, context: Context
+        model: Model, context: Context, effort: Effort | None
     ) -> AsyncIterator[AssistantMessageEvent]:
         reply = AssistantMessage(provider="fake", api=model.api, model=model.id)
         yield StartEvent(partial=reply)
@@ -158,7 +159,7 @@ async def test_a_crash_in_a_reply_does_not_mix_up_the_next_one(
     monkeypatch.setattr(
         agent_session,
         "stream",
-        lambda model, context: next(streams)(model, context),
+        lambda *args: next(streams)(*args),
     )
     faux.say("All good.")
 

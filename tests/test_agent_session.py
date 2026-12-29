@@ -20,7 +20,8 @@ def session(
 ) -> AgentSession:
     monkeypatch.setenv("GCODE_HOME", str(tmp_path))
     monkeypatch.setattr(agent_session, "stream", faux.stream)
-    return AgentSession(faux.model, tmp_path, SessionManager(tmp_path, "interactive"))
+    manager = SessionManager(tmp_path, "interactive")
+    return AgentSession(faux.model, None, tmp_path, manager)
 
 
 def read_only_session(settings: Path) -> list[dict[str, Any]]:

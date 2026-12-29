@@ -15,6 +15,7 @@ from gcode.ai.types import (
     AssistantMessageEvent,
     Context,
     DoneEvent,
+    Effort,
     ErrorEvent,
     Model,
     StartEvent,
@@ -114,7 +115,7 @@ class Faux:
         return result
 
     async def stream(
-        self, model: Model, context: Context
+        self, model: Model, context: Context, effort: Effort | None
     ) -> AsyncIterator[AssistantMessageEvent]:
         """Use up one reply. `partial` grows on the way, like with a real model."""
         self.contexts.append(context)

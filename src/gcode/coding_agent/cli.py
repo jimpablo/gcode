@@ -9,6 +9,7 @@ import textwrap
 from importlib.metadata import version
 from pathlib import Path
 
+from gcode.ai.types import EFFORTS
 from gcode.coding_agent.agent_session import AgentSession
 from gcode.coding_agent.model_config import ConfigError, list_models, select_model
 from gcode.coding_agent.print_mode import run_print_mode
@@ -35,6 +36,7 @@ Options:
   -c, --continue     Continue the most recent conversation in this folder
   -r, --resume [id]  Resume a conversation by ID, or pick one from a list
   --model <model>    Model for the current session (see "gcode models")
+  --effort <level>   Effort level (low, medium, high, xhigh, max)
   -v, --version      Output the version number
   -h, --help         Display help
 
@@ -65,6 +67,7 @@ def main() -> int:
     # Without an ID it is True. An empty text is a wrong ID, such as from a script.
     old_session.add_argument("-r", "--resume", nargs="?", const=True)
     parser.add_argument("--model")
+    parser.add_argument("--effort", choices=EFFORTS)
     parser.add_argument(
         "-v", "--version", action="version", version=f"gcode {version('gcode')}"
     )
@@ -115,7 +118,8 @@ def main() -> int:
             session_manager = SessionManager(cwd, mode)
         name = session_manager.last_model if args.model is None else args.model
         model = select_model(name)
-        session = AgentSession(model, cwd, session_manager)
+        effort = args.effort or session_manager.last_effort
+        session = AgentSession(model, effort, cwd, session_manager)
         if interactive:
             # Loaded only here, so that Print Mode starts as fast as before
             from gcode.coding_agent.interactive.interactive_mode import (
@@ -124,7 +128,11 @@ def main() -> int:
 
             return asyncio.run(
                 run_interactive_mode(
-                    session, cwd, prompt or None, keeps_model=args.model is not None
+                    session,
+                    cwd,
+                    prompt or None,
+                    keeps_model=args.model is not None,
+                    keeps_effort=args.effort is not None,
                 )
             )
         return asyncio.run(run_print_mode(session, prompt))

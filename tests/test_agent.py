@@ -22,6 +22,7 @@ from gcode.ai.types import (
     AssistantMessage,
     AssistantMessageEvent,
     Context,
+    Effort,
     Message,
     Model,
     TextContent,
@@ -318,11 +319,11 @@ def test_next_run_goes_on_after_a_crash(faux: Faux):
     crashes = [False, True, False]
 
     async def stream(
-        model: Model, context: Context
+        model: Model, context: Context, effort: Effort | None
     ) -> AsyncIterator[AssistantMessageEvent]:
         if crashes.pop(0):
             raise KeyError("oops")
-        async for event in faux.stream(model, context):
+        async for event in faux.stream(model, context, effort):
             yield event
 
     faux.call_tools(("echo", {"text": "hi"}))
@@ -946,9 +947,9 @@ def test_no_steering_message_goes_in_before_a_retry(faux: Faux, waits: list[floa
 @pytest.mark.parametrize("failure", ["error", "crash"])
 def test_steering_message_comes_back_when_the_run_fails(faux: Faux, failure: str):
     async def crash(
-        model: Model, context: Context
+        model: Model, context: Context, effort: Effort | None
     ) -> AsyncIterator[AssistantMessageEvent]:
-        async for event in faux.stream(model, context):
+        async for event in faux.stream(model, context, effort):
             yield event
         raise KeyError("oops")
 

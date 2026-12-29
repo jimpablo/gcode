@@ -171,6 +171,59 @@ async def test_model_option_only_counts_for_the_list_at_the_start(
         await tui.wait_for("project   fake/big   2 tokens")
 
 
+def test_goes_on_with_the_effort_of_that_session(gcode: Gcode, server: FakeServer):
+    gcode.write_models({"fake": provider(server, "model")})
+    old = save_session(gcode, server, "The old one", "Hello.", "--effort", "high")
+    save_session(gcode, server, "The last one")
+
+    for options in ([], ["--effort", "low"], []):
+        server.say("Bye.")
+        result = gcode.run("-p", "-r", session_id(old), *options, "Go on")
+        assert result.returncode == 0
+
+    efforts = [request.body.get("output_config") for request in server.requests[2:]]
+    assert efforts == [{"effort": "high"}, {"effort": "low"}, {"effort": "low"}]
+
+
+def test_effort_option_wins_over_the_effort_of_the_picked_session(
+    gcode: Gcode, server: FakeServer
+):
+    gcode.write_models({"fake": provider(server, "small", "big")})
+    options = ["--model", "fake/big", "--effort", "low"]
+    save_session(gcode, server, "The old one", "Hello.", *options)
+    server.say("Bye.")
+
+    terminal = Terminal(gcode, "-r", "--effort", "high")
+    terminal.wait_for("The old one")
+    terminal.press("\r")
+    terminal.wait_for("Hello.")
+    terminal.press("Go on\r")
+    terminal.wait_for("Bye.")
+    terminal.press("\x04")
+
+    assert terminal.wait_for_exit() == 0
+    assert asked(server) == ["The old one", "Go on"]
+    request = server.requests[-1].body
+    assert request["output_config"] == {"effort": "high"}
+    # The Model still comes from the Session
+    assert request["model"] == "big"
+
+
+async def test_effort_option_only_counts_for_the_list_at_the_start(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer
+):
+    save_session(gcode, server, "The old one", "Hello.", "--effort", "low")
+
+    async with open_tui("/resume", effort="high") as tui:
+        await tui.wait_for("Enter to pick, Esc to leave")
+        await tui.press("enter")
+        await tui.wait_for("project   fake/model   high   2 tokens")
+        await tui.send("/resume")
+        await tui.wait_for("Enter to pick, Esc to leave")
+        await tui.press("enter")
+        await tui.wait_for("project   fake/model   low   2 tokens")
+
+
 def test_list_needs_an_old_session(gcode: Gcode, server: FakeServer):
     gcode.write_models({"fake": provider(server, "model")})
 

@@ -46,6 +46,7 @@ Start gcode in the directory where you want it to work:
 | `gcode -r` | Lists the old conversations of this folder, to go on with one |
 | `gcode -r af67620e` | Goes on with the conversation that has this ID |
 | `gcode --model deepseek/deepseek-flash` | Picks a model |
+| `gcode --effort high` | Says how hard the model should think: `low`, `medium`, `high`, `xhigh` or `max` |
 | `gcode models` | Lists your models |
 | `gcode -v` | Shows the version |
 | `gcode -h` | Shows all options |
@@ -56,6 +57,8 @@ Without `--model`, gcode uses the first model in `models.json`, or with `-c` or 
 
 When you leave a conversation, gcode prints the command that opens it again, such as `gcode --resume af67620e`. `-r` needs the ID when you add a prompt or use `-p`.
 
+Without `--effort`, the provider decides how hard the model thinks. With `-c` or `-r`, the last effort of that conversation counts. Not every model takes every level: if a provider refuses one, gcode shows its error.
+
 gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 
 In a conversation, you can type these commands:
@@ -63,8 +66,9 @@ In a conversation, you can type these commands:
 | Command | What it does |
 | --- | --- |
 | `/new` | Starts an empty conversation, and reads your rules and Skills again |
-| `/resume` | Lists the old conversations of this folder, to go on with one and its model |
+| `/resume` | Lists the old conversations of this folder, to go on with one, its model and its effort |
 | `/model` | Lists your models, to go on with another one |
+| `/effort` | Lists the levels of effort, to go on with another one. `default` lets the provider decide |
 | `/quit` | Leaves gcode |
 | `/skill:name` | Loads a Skill by hand. You can add more text after it. This also works with `gcode -p` |
 

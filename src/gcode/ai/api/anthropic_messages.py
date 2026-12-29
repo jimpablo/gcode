@@ -3,7 +3,13 @@
 import json
 from collections.abc import AsyncIterator
 
-from anthropic import APIConnectionError, APIStatusError, AsyncAnthropic, Timeout
+from anthropic import (
+    APIConnectionError,
+    APIStatusError,
+    AsyncAnthropic,
+    Timeout,
+    omit,
+)
 from anthropic.types import (
     MessageDeltaUsage,
     MessageParam,
@@ -25,6 +31,7 @@ from gcode.ai.types import (
     AssistantMessageEvent,
     Context,
     DoneEvent,
+    Effort,
     ErrorEvent,
     Message,
     Model,
@@ -49,7 +56,7 @@ STOP_REASONS: dict[str, StopReason] = {
 
 
 async def stream_anthropic_messages(
-    model: Model, context: Context
+    model: Model, context: Context, effort: Effort | None
 ) -> AsyncIterator[AssistantMessageEvent]:
     stopwatch = Stopwatch()
     reply = AssistantMessage(
@@ -62,7 +69,7 @@ async def stream_anthropic_messages(
     # Before the request, so that an abort at any time finds here what is known by then
     yield StartEvent(partial=reply)
     try:
-        async for event in _read_reply(model, context, reply, stopwatch):
+        async for event in _read_reply(model, context, effort, reply, stopwatch):
             if event.delta:
                 _record_first_token(reply, stopwatch)
             yield event
@@ -89,7 +96,11 @@ async def stream_anthropic_messages(
 
 
 async def _read_reply(
-    model: Model, context: Context, reply: AssistantMessage, stopwatch: Stopwatch
+    model: Model,
+    context: Context,
+    effort: Effort | None,
+    reply: AssistantMessage,
+    stopwatch: Stopwatch,
 ) -> AsyncIterator[TextDeltaEvent | ThinkingDeltaEvent]:
     """Send the request, and fill in `reply` while the answer arrives."""
     # Some Providers start a part before the last one is complete, so each event is
@@ -113,6 +124,7 @@ async def _read_reply(
             system=context.system_prompt,
             messages=_to_api_messages(context.messages, model),
             tools=[_to_api_tool(tool) for tool in context.tools],
+            output_config={"effort": effort} if effort else omit,
             stream=True,
         )
         async for event in events:

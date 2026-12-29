@@ -9,6 +9,7 @@ from gcode.ai.types import (
     AssistantMessage,
     AssistantMessageEvent,
     Context,
+    Effort,
     Message,
     Model,
     Tool,
@@ -18,7 +19,9 @@ from gcode.ai.types import (
 )
 
 # The shape of the AI layer's stream(). Tests can pass in something else.
-StreamFn = Callable[[Model, Context], AsyncIterator[AssistantMessageEvent]]
+StreamFn = Callable[
+    [Model, Context, Effort | None], AsyncIterator[AssistantMessageEvent]
+]
 
 # A tool can call this while it runs, to show the result so far
 ToolUpdateCallback = Callable[[str], None]

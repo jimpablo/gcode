@@ -30,6 +30,7 @@ from gcode.ai.stopwatch import Stopwatch
 from gcode.ai.types import (
     AssistantMessage,
     Context,
+    Effort,
     ErrorEvent,
     Message,
     Model,
@@ -48,6 +49,7 @@ async def run_agent_loop(
     prompt: UserMessage,
     history: list[Message],
     model: Model,
+    effort: Effort | None,
     stream: StreamFn,
     system_prompt: str,
     tools: Sequence[AgentTool],
@@ -79,7 +81,7 @@ async def run_agent_loop(
             messages=[*history, *new_messages],
             tools=tools,
         )
-        reply = await _ask_with_retries(model, context, stream, emit)
+        reply = await _ask_with_retries(model, context, effort, stream, emit)
         tool_results: list[ToolResultMessage] = []
         for call in reply.tool_calls:
             tool_results.append(
@@ -102,7 +104,11 @@ async def run_agent_loop(
 
 
 async def _ask_with_retries(
-    model: Model, context: Context, stream: StreamFn, emit: AgentEventSink
+    model: Model,
+    context: Context,
+    effort: Effort | None,
+    stream: StreamFn,
+    emit: AgentEventSink,
 ) -> AssistantMessage:
     """Ask the model. When that fails and another try may help, wait and ask again.
 
@@ -110,7 +116,9 @@ async def _ask_with_retries(
     """
     retries = 0
     while True:
-        reply, delay_ms = await _ask_model(model, context, stream, emit, retries)
+        reply, delay_ms = await _ask_model(
+            model, context, effort, stream, emit, retries
+        )
         if delay_ms is None:
             return reply
         retries += 1
@@ -130,6 +138,7 @@ async def _ask_with_retries(
 async def _ask_model(
     model: Model,
     context: Context,
+    effort: Effort | None,
     stream: StreamFn,
     emit: AgentEventSink,
     retries: int,
@@ -145,7 +154,7 @@ async def _ask_model(
     delay_ms = None
     try:
         _raise_if_aborted()
-        async for event in stream(model, context):
+        async for event in stream(model, context, effort):
             match event.type:
                 case "start":
                     reply = event.partial
