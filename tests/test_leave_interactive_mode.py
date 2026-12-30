@@ -1,13 +1,18 @@
-"""Leave the real gcode while it is busy. Nothing may stay behind."""
+"""Leave gcode while it is busy. Nothing may stay behind."""
 
+import asyncio
 import os
 import signal
 import sys
+import threading
 
 import pytest
-from conftest import Gcode, provider, read_session
+from conftest import Gcode, OpenTui, provider, read_session
 from fake_server import FakeServer
 from terminal import LEFT_FULL_SCREEN, Terminal
+
+from gcode.ai.types import Message
+from gcode.coding_agent.interactive.conversation import Conversation
 
 
 def start_command(terminal: Terminal, gcode: Gcode, server: FakeServer) -> None:
@@ -106,3 +111,50 @@ def test_leaving_while_something_is_drawn_is_no_bug(gcode: Gcode, server: FakeSe
 
     assert terminal.wait_for_exit() == 0
     assert "Traceback" not in terminal.output
+
+
+async def test_leaving_while_a_reply_takes_the_place_of_its_preview(
+    open_tui: OpenTui, gcode: Gcode, server: FakeServer, removes_text: asyncio.Event
+):
+    end = threading.Event()
+    server.say("I'll", end, " wait", tool_calls=[("bash", {"command": "sleep 60"})])
+
+    # This also raises any error that comes while gcode closes
+    async with open_tui() as tui:
+        await tui.send("Go")
+        await tui.wait_for("I'll")
+        end.set()
+        await removes_text.wait()
+
+    assert read_session(gcode)[-1]["stop_reason"] == "aborted"
+
+
+async def test_leaving_does_not_wait_until_a_long_conversation_is_drawn(
+    open_tui: OpenTui,
+    gcode: Gcode,
+    server: FakeServer,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    server.say("Hello.")
+    gcode.run("Say hi")
+    drawn: list[str] = []
+    draws = asyncio.Event()
+    may_draw = asyncio.Event()
+    add_message = Conversation.add_message
+
+    async def add_slowly(self: Conversation, message: Message) -> None:
+        drawn.append(message.role)
+        draws.set()
+        await may_draw.wait()
+        await add_message(self, message)
+
+    monkeypatch.setattr(Conversation, "add_message", add_slowly)
+
+    async with open_tui(go_on=True) as tui:
+        await draws.wait()
+        await tui.press("ctrl+d")
+        may_draw.set()
+        await tui.wait_until(lambda: not tui.is_open, "gcode is still open")
+
+    # Not the reply
+    assert drawn == ["user"]

@@ -16,6 +16,7 @@ from typing import IO, Any, Protocol
 import pytest
 from fake_server import FakeServer
 from faux import Faux
+from textual.widgets import Markdown
 from tui import Tui, run_tui
 
 from gcode.ai.types import Effort, Message
@@ -268,6 +269,20 @@ def draw_replies(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
 
     monkeypatch.setattr(Conversation, "add_message", add_slowly)
     return go_on
+
+
+@pytest.fixture
+def removes_text(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Make the screen slow when it removes a text of the model, such as the preview of
+    a reply. This is set when it begins to."""
+    begins = asyncio.Event()
+
+    async def end_slowly(self: Markdown) -> None:
+        begins.set()
+        await asyncio.sleep(0.05)
+
+    monkeypatch.setattr(Markdown, "on_unmount", end_slowly, raising=False)
+    return begins
 
 
 @pytest.fixture

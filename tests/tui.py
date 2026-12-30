@@ -121,11 +121,21 @@ class Tui:
         self._app.post_message(events.Paste(text))
         await self._pilot.pause()
 
+    @property
+    def _is_drawing(self) -> bool:
+        """True while the user still sees the picture before this one."""
+        app = self._app
+        # Textual has no public way to ask this either
+        return app.is_running and bool(app._batch_count or app.screen._layout_required)
+
     async def wait_until(self, condition: Callable[[], object], what: str) -> None:
-        """Wait until the condition is true. `what` says what is missing."""
+        """Wait until the condition is true. `what` says what is missing.
+
+        The test never sees a picture that is only half drawn. But gcode may have more to
+        draw, so wait for a text before you check what is around it."""
         try:
             async with asyncio.timeout(10):
-                while not condition():
+                while self._is_drawing or not condition():
                     # Also raises the error when the TUI has crashed
                     await self._pilot.pause(0.01)
         except TimeoutError:
@@ -154,5 +164,7 @@ async def run_tui(app: InteractiveMode) -> AsyncGenerator[Tui]:
             # Leave like a user does. run_test() alone would remove the widgets while
             # gcode still draws in them.
             app.leave()
-            while app.is_running:
-                await asyncio.sleep(0.001)
+            # A test that fails may leave the drawing stuck, and its error has to show up
+            async with asyncio.timeout(10):
+                while app.is_running:
+                    await asyncio.sleep(0.001)

@@ -1,6 +1,6 @@
 """The conversation on the screen: what the user, the model and gcode have said."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from markdown_it import MarkdownIt
 from textual.containers import VerticalScroll
@@ -48,9 +48,11 @@ class Conversation(VerticalScroll, can_focus=False):
         self.anchor()
 
     async def show(
-        self, messages: Sequence[Message], warnings: Sequence[str] = ()
+        self, messages: Iterable[Message], warnings: Sequence[str] = ()
     ) -> None:
-        """Draw a whole conversation in place of the one that is on the screen."""
+        """Draw a whole conversation in place of the one that is on the screen.
+
+        `messages` may end early: each one is taken only right before it is drawn."""
         self._unfinished = []
         self._preview = None
         await self.remove_children()
