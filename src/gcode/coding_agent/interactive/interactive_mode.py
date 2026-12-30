@@ -12,6 +12,7 @@ import signal
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from itertools import takewhile
 from pathlib import Path
 
 from textual import work
@@ -166,9 +167,14 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._keeps_model = keeps_model
         self._keeps_effort = keeps_effort
         # What the screen still has to draw. A text is an error to show to the user, and
-        # _OpenedSession takes the place of the conversation on the screen.
-        self._events: asyncio.Queue[AgentEvent | _OpenedSession | Exception | str]
+        # _OpenedSession takes the place of the conversation on the screen. None is
+        # nothing to draw: it only wakes up the drawing when gcode leaves.
+        self._events: asyncio.Queue[
+            AgentEvent | _OpenedSession | Exception | str | None
+        ]
         self._events = asyncio.Queue()
+        # Set when gcode is about to leave
+        self._exit_code: int | None = None
         self._open_session(session)
         self._commands = {
             "/new": _Command("Start an empty conversation", self._start_new_session),
@@ -221,10 +227,9 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._keeps_model = self._keeps_effort = False
 
     def leave(self, return_code: int = 0) -> None:
-        # Drawing has to end first. From exit() on, Textual allows no new widgets, and
-        # takes one for a bug.
-        self.workers.cancel_all()
-        self.exit(return_code=return_code)
+        """Leave as soon as the screen has drawn the event that it is drawing now."""
+        self._exit_code = return_code
+        self._events.put_nowait(None)
 
     async def on_unmount(self) -> None:
         """Stop the Run. Textual calls this however gcode ends, also after a bug."""
@@ -463,12 +468,21 @@ class InteractiveMode(App[None], inherit_bindings=False):
     @work
     async def _draw_events(self) -> None:
         while True:
-            await self._draw(await self._events.get())
+            event = await self._events.get()
+            if self._exit_code is not None:
+                break
+            if event is not None:
+                await self._draw(event)
+        # Only between two events. Textual cannot close when a widget that it removes is
+        # cancelled, and from exit() on, it takes a new widget for a bug.
+        self.exit(return_code=self._exit_code)
 
     async def _draw(self, event: AgentEvent | _OpenedSession | Exception | str) -> None:
         conversation = self.query_one(Conversation)
         if isinstance(event, _OpenedSession):
-            await conversation.show(event.messages, event.warnings)
+            # A long one takes seconds, and the user may leave before its end
+            messages = takewhile(lambda _: self._exit_code is None, event.messages)
+            await conversation.show(messages, event.warnings)
             self._show_footer()
             return
         if isinstance(event, SessionError):
