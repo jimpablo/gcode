@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gcode 怎么安全地退出</title>
+<style>
+:root{
+  --bg:#edf0ed; --panel:#fff; --ink:#1b211d; --soft:#58635c; --line:#c3cbc5;
+  --go:#c2610c; --go-bg:#fdeedd; --ok:#23704a; --ok-bg:#dcefe3; --bad:#b93325; --bad-bg:#fbe2de;
+  --term:#1c1c1c; --term-ink:#e4e6e1;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
+  --bg:#1c1c1c; --panel:#262926; --ink:#e6e9e4; --soft:#a3ada6; --line:#454c47;
+  --go:#ffa94d; --go-bg:#3a2c1a; --ok:#86cfa2; --ok-bg:#21352a; --bad:#ff8175; --bad-bg:#40231f;
+  --term:#111; --term-ink:#e4e6e1;
+}}
+:root[data-theme=dark]{
+  --bg:#1c1c1c; --panel:#262926; --ink:#e6e9e4; --soft:#a3ada6; --line:#454c47;
+  --go:#ffa94d; --go-bg:#3a2c1a; --ok:#86cfa2; --ok-bg:#21352a; --bad:#ff8175; --bad-bg:#40231f;
+  --term:#111; --term-ink:#e4e6e1;
+}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:19px/1.7 "PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+main{flex:1;width:100%;max-width:1240px;margin:0 auto;padding:44px 32px 16px;display:flex;flex-direction:column}
+h1{font-size:38px;line-height:1.3;font-weight:600;text-wrap:balance}
+.lead{margin-top:12px;max-width:44em;color:var(--soft)}
+.lead b,.say b{color:var(--ink);font-weight:600}
+.fig{flex:1;display:flex;flex-direction:column;justify-content:center;gap:26px;padding:22px 0}
+.say{min-height:3.4em;font-size:22px;line-height:1.65;max-width:40em}
+mark{background:none;color:var(--go);font-weight:600}
+.bad{color:var(--bad);font-weight:600}.good{color:var(--ok);font-weight:600}
+
+/* The row of small steps. The same picture comes back on four pages. */
+.track{display:grid;grid-template-columns:104px 1fr;column-gap:20px;align-items:end}
+.who{height:92px;display:flex;align-items:center;color:var(--soft);line-height:1.4}
+.boxes{list-style:none;padding:0;display:grid;gap:12px}
+.box{position:relative;height:92px;border:2px dashed var(--line);border-radius:8px;padding:0 12px;display:flex;flex-direction:column;justify-content:center;line-height:1.35;color:var(--soft);transition:background .3s,border-color .3s,color .3s}
+.box small{font-size:15px}
+.box.done{border:2px solid var(--ok);background:var(--ok-bg);color:var(--ink)}
+.box.done small{color:var(--ok)}
+.box.doing{border:2px solid var(--go);background:var(--go-bg);color:var(--ink)}
+.box.doing small{color:var(--go)}
+.box.broken{border:2px solid var(--bad);color:var(--ink);background:linear-gradient(100deg,var(--bad-bg) 0 48%,transparent 48.6%)}
+.box.broken small{color:var(--bad)}
+.box.skipped span{text-decoration:line-through}
+.box.skipped small{color:var(--bad)}
+.events{grid-column:2;display:grid;gap:12px;height:78px}
+.event{align-self:end;justify-self:center;text-align:center;line-height:1.3;white-space:nowrap;display:flex;flex-direction:column;align-items:center;font-size:17px}
+.event::after{content:"";width:2px;height:22px;background:currentColor;margin-top:6px}
+.event.cut{color:var(--bad)}.event.flag{color:var(--go)}
+.event kbd{font:600 18px/1.3 "SF Mono",Menlo,monospace}
+.sign{border:2px solid var(--go);background:var(--go-bg);color:var(--ink);border-radius:6px;padding:2px 12px}
+
+/* Page 1 */
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center}
+.term{background:var(--term);color:var(--term-ink);border-radius:10px;padding:20px 22px;font:16px/1.75 "SF Mono",Menlo,"PingFang SC",monospace}
+.term .u{background:#343541;padding:6px 12px;font-weight:600;margin-bottom:12px}
+.term .m{padding:0 12px;min-height:5.3em}
+.term .i{border-top:1px solid #777;border-bottom:1px solid #777;margin-top:14px;padding:4px 12px}
+.term .i::after{content:"";display:inline-block;width:.55em;height:1.1em;background:var(--term-ink);vertical-align:-.2em;margin-left:2px}
+.cap{font-size:15px;color:var(--soft);margin-top:8px}
+.four{list-style:none;padding:0;display:grid;gap:12px;counter-reset:n}
+.four li{counter-increment:n;display:flex;gap:16px;align-items:center;background:var(--panel);border:2px solid var(--line);border-radius:8px;padding:12px 18px}
+.four li::before{content:counter(n);font:600 20px "SF Mono",Menlo,monospace;color:var(--soft)}
+.four li.now{border-color:var(--go);background:var(--go-bg)}
+.four li.now::before{color:var(--go)}
+.four li i{margin-left:auto;font-style:normal;color:var(--go);font-weight:600;white-space:nowrap}
+
+/* The conversation */
+.story{display:grid;grid-template-columns:1.45fr 1fr;gap:44px;align-items:center}
+.story .term{min-height:262px;display:flex;flex-direction:column}
+.term .t{background:#283228;padding:6px 12px;margin-bottom:12px}
+.term .r{padding:0 12px;display:flex;align-items:center;gap:14px;flex:1;align-self:start;align-content:start;height:2em}
+.term .r span{border-bottom:2px dashed #ffa94d;padding-bottom:1px}
+.term .r.full span{border-bottom:2px solid #86cfa2}
+.term .r em{font:600 14px/1.5 "PingFang SC",system-ui,sans-serif;color:#ffa94d;white-space:nowrap}
+.term .r.full em{color:#86cfa2}
+.term .w{padding:0 12px;color:orange;min-height:1.75em}
+.six{list-style:none;padding:0;display:grid;gap:4px;counter-reset:n}
+.six li{counter-increment:n;display:flex;gap:14px;padding:5px 14px;border-radius:6px;color:var(--soft);border:2px solid transparent}
+.six li::before{content:counter(n);font:600 18px/1.8 "SF Mono",Menlo,monospace}
+.six li.past{color:var(--ink)}
+.six li.now{border-color:var(--go);background:var(--go-bg);color:var(--ink);font-weight:600}
+.six li.now::before{color:var(--go)}
+.test{list-style:none;padding:0;display:grid;gap:16px}
+.test li{background:var(--panel);border-radius:10px;padding:14px 24px;min-height:98px}
+.test b{font-weight:600;display:block}
+.test span{color:var(--ok)}
+
+/* Page 2 */
+.lanes{display:grid;grid-template-columns:150px 1fr;row-gap:14px;column-gap:20px;align-items:center}
+.lane{position:relative;height:74px;background:var(--panel);border-radius:8px}
+.job{position:absolute;top:10px;bottom:10px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:17px;line-height:1.25;text-align:center;border:2px solid var(--ok);background:var(--ok-bg);opacity:.16;transition:opacity .35s;padding:0 6px}
+.job.wait{border:2px dashed var(--line);background:none;color:var(--soft)}
+.job.key{border-color:var(--go);background:var(--go-bg)}
+.job.on{opacity:1}
+
+/* Page 4 */
+.cells{display:grid;grid-template-columns:repeat(21,1fr);gap:7px}
+.cell{height:84px;border-radius:6px;background:var(--ok-bg);border:2px solid var(--ok);display:flex;align-items:center;justify-content:center;font:600 17px "SF Mono",Menlo,monospace;color:var(--ok)}
+.cell.x{background:var(--bad);border-color:var(--bad);color:var(--panel)}
+
+.parts{display:grid;grid-template-columns:repeat(21,1fr);gap:7px;margin-top:10px;font-size:17px;color:var(--soft);text-align:center}
+.parts span{border-top:3px solid var(--ok);padding-top:6px;white-space:nowrap}
+.parts .hot{border-color:var(--bad);color:var(--bad);font-weight:600}
+.when .line{display:grid;grid-template-columns:1fr 6px 1.7fr;gap:6px}
+.when .line span{height:84px;background:var(--ok-bg);border:2px solid var(--ok);border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.4}
+.when .line small{color:var(--soft);font-size:15px}
+.when .line .hot{background:var(--bad);border-color:var(--bad);border-radius:3px}
+.when .quits{margin-left:39%;display:flex;justify-content:space-between;padding:0 18px 8px}
+.when .quits i{font:600 16px "SF Mono",Menlo,monospace;color:var(--go)}
+.when .quits i::after{content:"";display:block;width:2px;height:20px;background:currentColor;margin:4px auto 0}
+
+/* Page 7 */
+.talk{background:var(--panel);border-radius:10px;padding:24px 30px;font-size:20px;line-height:1.85}
+.qa{display:grid;grid-template-columns:1fr 1fr;gap:36px}
+.qa dt{font-weight:600}.qa dd{margin:4px 0 0;color:var(--soft)}
+.later{visibility:hidden}.on-later .later{visibility:visible}
+
+footer{width:100%;max-width:1240px;margin:0 auto;padding:0 32px 22px;display:flex;align-items:center;gap:16px;color:var(--soft);font-size:16px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 16px;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.bar{flex:1;height:4px;background:var(--line);border-radius:2px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--go);transition:width .25s}
+#theme{position:fixed;top:14px;right:16px;font-size:15px}
+@media (max-width:900px){.pair,.qa{grid-template-columns:1fr;gap:20px}h1{font-size:28px}.track,.lanes{grid-template-columns:1fr}.who{height:auto}.events{grid-column:1}.box{font-size:14px;padding:0 6px}.fig{overflow-x:auto}.cells{grid-template-columns:repeat(7,1fr)}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<button id="theme" type="button">换深浅色</button>
+<main id="page" aria-live="polite"></main>
+<footer>
+  <button id="back" type="button">← 上一步</button>
+  <div class="bar"><i id="bar"></i></div>
+  <span id="count"></span>
+  <button id="next" type="button">下一步 →</button>
+</footer>
+<script>
+const WORDS = {todo:"还没做", doing:"正在做", done:"做完了", broken:"做到一半，断了", skipped:"没做"};
+
+// steps: names. states: one word each. event: {at, html, kind}
+function track(who, names, states, event) {
+  const columns = `style="grid-template-columns:repeat(${names.length},1fr)"`;
+  const above = event
+    ? `<div class="event ${event.kind}" style="grid-column:${event.at}">${event.html}</div>` : "";
+  const boxes = names.map((name, i) =>
+    `<li class="box ${states[i]}"><span>${name}</span><small>${WORDS[states[i]]}</small></li>`).join("");
+  return `<div class="track"><div class="events" ${columns}>${above}</div>
+    <div class="who">${who}</div><ol class="boxes" ${columns}>${boxes}</ol></div>`;
+}
+
+const DRAW = ["放上完整回答", "删掉预览", "重新排版", "显示出来", "收尾", "退出"];
+const S = text => text.split(" ");
+const quitCut = {at:2, kind:"cut", html:"<kbd>/quit</kbd>立刻停下！"};
+const quitSign = {at:2, kind:"flag", html:'<span class="sign">要退出了</span>'};
+
+const PAY = ["收到付款请求", "扣款", "记下订单", "告诉用户成功"];
+
+const LANES = [
+  ["收模型的回答", [[0,17,"收完最后一段",0]]],
+  ["更新屏幕", [[17,17,"放上完整回答",1],[34,14,"开始删掉预览",2],[48,20,"等它删完","3 wait"],[68,30,"接着做后面几步",5]]],
+  ["听键盘", [[50,16,"你按了 /quit","4 key"]]],
+];
+function lanes(beat) {
+  return `<div class="lanes">` + LANES.map(([name, jobs]) => `<div>${name}</div><div class="lane">` +
+    jobs.map(([left, width, text, kind]) => {
+      const [at, extra = ""] = String(kind).split(" ");
+      return `<div class="job ${extra} ${+at <= beat ? "on" : ""}" style="left:${left + 1}%;width:${width - .6}%">${text}</div>`;
+    }).join("") + `</div>`).join("") + `</div>`;
+}
+
+const MOMENTS = ["你提问", "gcode 读文件", "回答一小段一小段地到", "写完了，换成完整回答", "你看到结果", "你退出"];
+const REPLY = "它把 2 和 3 相加，然后打印结果 <b>5</b>。";
+const STORY = [
+  {now:0}, {now:1, tool:true},
+  {now:2, tool:true, text:"它把 2 和 3", busy:true},
+  {now:2, tool:true, text:"它把 2 和 3 相加，然后", busy:true},
+  {now:3, tool:true, text:REPLY},
+  {now:4, tool:true, text:REPLY, full:true},
+  {now:5, tool:true, text:REPLY, full:true, typed:"/quit"},
+];
+function story(beat) {
+  const {now, tool, text, busy, full, typed} = STORY[beat];
+  return `<div class="story"><div><div class="term"><div class="u">&gt; calc.py 是做什么的？</div>` +
+    (tool ? `<div class="t">read calc.py</div>` : "") +
+    `<div class="r ${full ? "full" : ""}">${text ? `<span>${text}</span><em>${full ? "完整回答" : "预览"}</em>` : ""}</div>` +
+    `<div class="w">${busy ? "Working... 0s, Esc to stop" : ""}</div><div class="i">${typed || "&nbsp;"}</div></div>` +
+    `<p class="cap">来自真实运行，只留了关键几行。回答是事先写好的，彩色小字是讲解加的。</p></div>` +
+    `<ol class="six">${MOMENTS.map((name, i) => `<li class="${i === now ? "now" : i < now ? "past" : ""}">${name}</li>`).join("")}</ol></div>`;
+}
+
+const TEST = [
+  ["为什么 /quit 能插到“删掉预览”的半路上？", "因为删除要等一会儿。等的时候，gcode 先去干别的活，正好轮到了键盘。"],
+  ["为什么不能直接打断它？", "删到一半就停，关闭时等到的是断掉的那块，于是出错，收尾也没做。"],
+  ["现在是怎么停的？", "只挂一块“要退出了”的牌子。它做完手上的事，看到牌子，就自己停。"],
+];
+
+const PAGES = [
+  {title:"从一次普通的对话开始",
+   lead:"文件夹里有个 calc.py，它把 2 和 3 相加，再打印出来。你想让 gcode 讲讲它。",
+   beats:[
+    ["你输入问题，按回车。gcode 把这句话发给模型。"],
+    ["模型说想看看文件。gcode 读完 calc.py，把内容发回给它。"],
+    ["模型开始回答，先到了几个字。gcode 把它们显示出来，这叫<mark>更新屏幕</mark>。"],
+    ["又到了几个字，同一行变长了。这行还没写完的、临时的字，叫<mark>预览</mark>。"],
+    ["写完了。gcode 放上排好版的完整回答，再<mark>删掉预览</mark>，不然同一段话会出现两遍。"],
+    ["你看到了结果。刚才那一步非常快，你根本察觉不到。"],
+    ["你输入 /quit，gcode 关闭。平时都是这样，一切正常。<b>可要是 /quit 正好撞上第 4 步呢？</b>"],
+   ],
+   figure:story},
+
+  {title:"把第 4 步放大来看",
+   lead:"“换成完整回答”看起来是一下子的事，其实里面还有 4 小步。",
+   beats:[
+    ["这 4 小步要按顺序做完，屏幕才是对的。"],
+    ["假设你正好在<mark>第 2 小步做到一半</mark>时按了 <b>/quit</b>。后面几页讲的都是这一瞬间。"],
+   ],
+   figure:b => `<div class="pair"><div><div class="term"><div class="u">&gt; calc.py 是做什么的？</div><div class="t">read calc.py</div><div class="r"><span>${REPLY}</span><em>预览</em></div><div class="i">${b ? "/quit" : "&nbsp;"}</div></div><p class="cap">示意图：${b ? "预览还没删完，你就按了 /quit。" : "预览还在屏幕上。"}</p></div>
+    <ol class="four"><li>放上完整回答</li><li class="${b ? "now" : ""}">删掉预览${b ? "<i>← 你按了 /quit</i>" : ""}</li><li>重新排版</li><li>显示出来</li></ol></div>`},
+
+  {title:"先补一个知识：gcode 只有一双手",
+   lead:"它要同时管三件事：收回答、更新屏幕、听键盘。每件事叫一个<b>任务</b>（task）。",
+   beats:[
+    ["先收完模型的最后一段话。"],
+    ["轮到更新屏幕：放上完整回答。"],
+    ["开始删掉预览。"],
+    ["删除要等一会儿。规矩是：<mark>谁要等，就先让别人干活。</mark>"],
+    ["手空出来了，正好轮到键盘。<b>你的 /quit 就是这样插进来的</b>，插在更新屏幕的半路上。"],
+    ["平时没事：键盘的活干完，屏幕接着更新。这种轮流干活的方式叫<b>异步</b>，Python 里用 asyncio 来写。"],
+   ],
+   figure:lanes},
+
+  {title:"以前：直接打断",
+   lead:"以前收到 /quit，gcode 会<b>取消</b>（cancel）“更新屏幕”这个任务。意思是：不管做到哪，马上停。",
+   beats:[
+    ["gcode 正在更新屏幕，做到了“删掉预览”。"],
+    ["你按了 /quit，gcode 马上喊：<span class='bad'>立刻停下！</span>"],
+    ["预览删到一半就断了，后面的步骤也不做了。"],
+    ["关闭前，gcode 要等屏幕上每一块都清理干净，结果等到的是断掉的那块，于是出错。<span class='bad'>收尾被跳过了</span>，而收尾要负责停下还在跑的命令。"],
+   ],
+   figure:b => track("更新屏幕", DRAW,
+     [S("done doing todo todo todo todo"), S("done doing todo todo todo todo"), S("done broken skipped skipped todo todo"), S("done broken skipped skipped skipped done")][b],
+     b ? quitCut : null)},
+
+  {title:"为什么 1000 次才出错 1 次？",
+   lead:"把“放上完整回答”和“删掉预览”这两小步拆到最细，一共 21 格，全程只要约 2 毫秒（1 秒是 1000 毫秒）。",
+   beats:[
+    ["我做了 21 次试验：第 1 次在第 1 格退出，第 2 次在第 2 格退出，一直试到最后。<span class='good'>绿色没事</span>，<span class='bad'>红色出错</span>。"],
+    ["红的 3 格，正好是<b>预览删到一半</b>的时候。这时打断，它就断在半路。其他格子里没有东西删到一半，打断也没事。"],
+    ["可是平时退出，几乎都在换完之后。要撞进中间那一丁点时间很难，测试里大约 1000 次才有 1 次。<b>撞上就一定错，难的是撞上。</b>这种 bug 叫<mark>竞态</mark>（race condition）。"],
+   ],
+   figure:b => b < 2 ? `<div><div class="cells">${Array.from({length:21}, (_, i) => `<div class="cell ${i > 14 && i < 18 ? "x" : ""}">${i + 1}</div>`).join("")}</div>
+     <div class="parts" style="${b ? "" : "visibility:hidden"}"><span style="grid-column:span 15">正在放上完整回答</span><span class="hot" style="grid-column:span 3">预览删到一半</span><span style="grid-column:span 3">预览删完了</span></div></div>`
+     : `<div class="when"><div class="quits">${"<i>/quit</i>".repeat(7)}</div><div class="line"><span>模型在写回答<small>几秒</small></span><span class="hot"></span><span>回答已经换好，你在看<small>几秒，甚至几分钟</small></span></div><p class="cap">红线就是那 3 格，不到 0.5 毫秒。这里画宽了，按真实比例你根本看不见它。</p></div>`},
+
+  {title:"现在：挂一块牌子，让它自己停",
+   lead:"现在收到 /quit，gcode 不去打断，只挂出一块牌子：“要退出了”。",
+   beats:[
+    ["还是同一瞬间：gcode 正在更新屏幕，做到了“删掉预览”。"],
+    ["你按了 /quit。<mark>牌子挂上了</mark>，但没有人被打断，手上的活继续。"],
+    ["4 小步都做完了，没有断在半路的东西。"],
+    ["更新屏幕这个任务，每做完一件事就看一眼牌子。看到了，就自己结束，然后<span class='good'>收尾、退出都正常</span>。"],
+   ],
+   figure:b => track("更新屏幕", DRAW,
+     [S("done doing todo todo todo todo"), S("done doing todo todo todo todo"), S("done done done done todo todo"), S("done done done done done done")][b],
+     b ? quitSign : null)},
+
+  {title:"后端服务关闭时，也是同一个道理",
+   lead:"网站更新版本时要关掉旧程序。系统会先发一个信号 <b>SIGTERM</b>，意思是“请你退出”。这时可能正有人在付款。",
+   beats:[
+    ["直接关：<span class='bad'>钱扣了，订单没记下来。</span>"],
+    ["做完手上的再关：<span class='good'>这笔付款完整结束</span>，然后才退出。这叫<mark>优雅退出</mark>（graceful shutdown）。"],
+    ["后端一般做三件事：<b>不再接新请求</b>；<b>做完手上的</b>；<b>加一个时限</b>，超时才强制关。常用的部署工具 Kubernetes 默认等 30 秒。"],
+   ],
+   figure:b => track("直接关", PAY, S("done done skipped skipped"), {at:2, kind:"cut", html:"关掉！"}) +
+     (b ? track("优雅退出", PAY, S("done done done done"), {at:2, kind:"flag", html:'<span class="sign">请你退出</span>'})
+        : `<div style="visibility:hidden">${track("&nbsp;", PAY, S("todo todo todo todo"))}</div>`)},
+
+  {title:"先考考自己",
+   lead:"每个问题先在心里答一遍，再按 → 看答案。",
+   beats:[["", 0], ["", 1], ["", 2], ["", 3]],
+   figure:b => `<ol class="test">${TEST.map(([q, a], i) => `<li><b>${q}</b>${i < b ? `<span>${a}</span>` : ""}</li>`).join("")}</ol>`},
+
+  {title:"面试时，可以这样讲",
+   lead:"先说现象，再说怎么找到原因，最后说怎么改、怎么证明改好了。",
+   beats:[["", false], ["", true]],
+   figure:b => `<div class="${b ? "on-later" : ""}" style="display:grid;gap:28px"><p class="talk">“我的终端 coding agent 有个测试，大约 1000 次会失败 1 次。我把更新屏幕的过程拆开，在每一步都试了一次退出，发现 21 步里有 3 步<b>必然</b>出错：退出时直接取消了更新屏幕的任务，界面断在了半路。我改成只设一个退出标记，让它做完手上的事再自己结束。同一组测试又跑了 10800 次，没有再失败。”</p>
+    <dl class="qa later"><div><dt>追问：为什么不能直接取消？</dt><dd>取消会在它正等着的地方打断它，手上的事只做了一半，还会连累它正在等的其他任务。</dd></div>
+    <div><dt>追问：手上的事一直做不完呢？</dt><dd>后端会加时限，到点强制关。gcode 没加，因为一步通常很短，试过最长的约 1.4 秒。</dd></div></dl></div>`},
+];
+
+const FRAMES = PAGES.flatMap((page, p) => page.beats.map((_, b) => [p, b]));
+let at = Math.max(0, FRAMES.findIndex(([p, b]) => `#${p + 1}-${b + 1}` === location.hash));
+const $ = id => document.getElementById(id);
+let shown = -1;
+
+function show() {
+  const [p, b] = FRAMES[at], page = PAGES[p], say = page.beats[b][0];
+  if (shown !== p) {
+    $("page").innerHTML = `<h1>${page.title}</h1><p class="lead">${page.lead}</p><div class="fig"><div id="figure" style="display:grid;gap:18px"></div>${page.beats[0][0] ? '<p class="say" id="say"></p>' : ""}</div>`;
+    shown = p;
+  }
+  $("figure").innerHTML = page.figure(b);
+  if ($("say")) $("say").innerHTML = say;
+  $("back").disabled = at === 0;
+  $("next").disabled = at === FRAMES.length - 1;
+  $("count").textContent = `第 ${p + 1} 页，共 ${PAGES.length} 页`;
+  $("bar").style.width = `${(at + 1) / FRAMES.length * 100}%`;
+  history.replaceState(null, "", `#${p + 1}-${b + 1}`);
+  const root = document.documentElement;
+  root.dataset.fits = root.scrollHeight <= innerHeight && root.scrollWidth <= root.clientWidth;
+  root.dataset.size = `${root.scrollWidth}x${root.scrollHeight}`;
+}
+function go(by) { at = Math.min(FRAMES.length - 1, Math.max(0, at + by)); show(); }
+$("back").onclick = () => go(-1);
+$("next").onclick = () => go(1);
+addEventListener("keydown", event => {
+  if (event.key === "ArrowRight") go(1);
+  if (event.key === "ArrowLeft") go(-1);
+});
+$("theme").onclick = () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme:dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
+};
+show();
+</script>
+</body>
+</html>
