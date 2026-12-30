@@ -39,16 +39,16 @@ class AgentSession:
             create_bash_tool(cwd, session_manager.create_output_file),
         ]
         context_files = load_context_files(cwd)
-        skills, self.warnings = load_skills(cwd)
+        self.skills, self.warnings = load_skills(cwd)
         self._system_prompt = build_system_prompt(
-            self.tools, cwd, context_files, skills
+            self.tools, cwd, context_files, self.skills
         )
         self._agent = Agent(
             stream,
             self._system_prompt,
             self.tools,
             messages=session_manager.messages,
-            prepare_user_message=lambda text: expand_skill_message(text, skills),
+            prepare_user_message=lambda text: expand_skill_message(text, self.skills),
         )
         self._agent.subscribe(self._handle_agent_event)
         self._listeners: list[AgentEventSink] = []

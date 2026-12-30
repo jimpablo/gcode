@@ -9,6 +9,7 @@ import functools
 import math
 import re
 import signal
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -39,6 +40,9 @@ QUIT_OFFER_MS = 2000
 
 WAITING = "Waiting for the model"
 
+# A paste by the terminal, and the key that pastes what was copied in gcode
+PASTE_KEYS = ("paste", "ctrl+v")
+
 # One word that starts with "/" and has no other "/". "/Users/me" and "/skill:..." go to
 # the model instead.
 COMMAND = re.compile(r"/[^/\s]*")
@@ -46,6 +50,14 @@ COMMAND = re.compile(r"/[^/\s]*")
 
 def _is_command(text: str) -> bool:
     return COMMAND.fullmatch(text) is not None and not text.startswith(SKILL_PREFIX)
+
+
+@dataclass(frozen=True)
+class _Command:
+    """What a command such as /new says about itself in the list, and what it does."""
+
+    description: str
+    run: Callable[[], None]
 
 
 @dataclass(frozen=True)
@@ -159,11 +171,15 @@ class InteractiveMode(App[None], inherit_bindings=False):
         self._events = asyncio.Queue()
         self._open_session(session)
         self._commands = {
-            "/new": self._start_new_session,
-            "/resume": self._open_session_list,
-            "/model": self._open_model_list,
-            "/effort": self._open_effort_list,
-            "/quit": self.leave,
+            "/new": _Command("Start an empty conversation", self._start_new_session),
+            "/resume": _Command(
+                "Go on with an old conversation", self._open_session_list
+            ),
+            "/model": _Command("Pick another model", self._open_model_list),
+            "/effort": _Command(
+                "Say how hard the model should think", self._open_effort_list
+            ),
+            "/quit": _Command("Leave gcode", self.leave),
         }
         # One for each message that was sent. When it starts a Run, the task ends with the
         # Run. When it joins one, the task ends at once.
@@ -226,16 +242,13 @@ class InteractiveMode(App[None], inherit_bindings=False):
                 picker.action_cursor_down()
             case "enter" if picker.is_open:
                 picker.action_select()
+            case "tab" if picker.is_open:
+                picker.action_tab()
             case "escape" if picker.is_open:
                 picker.close()
             case "enter":
-                text = prompt_input.text.strip()
-                if _is_command(text):
-                    prompt_input.clear()
-                    self._carry_out(text)
-                elif text:
-                    prompt_input.clear()
-                    self._send(text)
+                if text := prompt_input.text.strip():
+                    self._submit(text)
             case "escape":
                 self._session.abort()
             case "ctrl+c":
@@ -248,8 +261,48 @@ class InteractiveMode(App[None], inherit_bindings=False):
             case _:
                 # The user goes on typing, so the next Enter is for the input
                 picker.close()
+                if key not in PASTE_KEYS:
+                    # This waits until the input has the letter, but not for the next key
+                    prompt_input.call_next(self._list_commands, prompt_input.text)
                 return False
         return True
+
+    def _list_commands(self, text_before: str) -> None:
+        """List the commands and Skills, when the user is typing the name of one."""
+        typed = self.query_one(PromptInput).text
+        # Not for a key that only moves the cursor
+        if typed == text_before or not typed.startswith("/"):
+            return
+        descriptions = {
+            name: command.description for name, command in self._commands.items()
+        }
+        for skill in self._session.skills:
+            # It may have several lines
+            descriptions[SKILL_PREFIX + skill.name] = clean_line(skill.description)
+        # A Skill is also found without "skill:"
+        short = {name: name.replace(SKILL_PREFIX, "/") for name in descriptions}
+        names = [
+            name
+            for name in descriptions
+            if name.startswith(typed) or short[name].startswith(typed)
+        ]
+        if not names:
+            return
+        # Whoever types a whole name wants this one, and not a longer one
+        names.sort(key=lambda name: typed not in (name, short[name]))
+        width = max(map(len, names))
+        self.query_one(Picker).open(
+            [f"{name:<{width}}   {descriptions[name]}" for name in names],
+            0,
+            lambda index: self._submit(names[index]),
+            on_tab=lambda index: self._write(f"{names[index]} "),
+        )
+
+    def _write(self, text: str) -> None:
+        """Put a text into the input, in place of what is there."""
+        prompt_input = self.query_one(PromptInput)
+        prompt_input.clear()
+        prompt_input.insert(clean_text(text))
 
     def _copy_stop_clear_or_quit(self, prompt_input: PromptInput) -> None:
         """Do the first of these that makes sense right now."""
@@ -279,6 +332,14 @@ class InteractiveMode(App[None], inherit_bindings=False):
         offer = self._quit_offer
         return offer is not None and offer.elapsed_ms() < QUIT_OFFER_MS
 
+    def _submit(self, text: str) -> None:
+        """Take a text out of the input, and do what it says."""
+        self.query_one(PromptInput).clear()
+        if _is_command(text):
+            self._carry_out(text)
+        else:
+            self._send(text)
+
     def _carry_out(self, command: str) -> None:
         if command not in self._commands:
             names = ", ".join([*self._commands, f"{SKILL_PREFIX}name"])
@@ -286,7 +347,7 @@ class InteractiveMode(App[None], inherit_bindings=False):
         elif self._session.is_running and command != "/quit":
             self._show_error(f"Stop gcode with Esc first, then type {command} again")
         else:
-            self._commands[command]()
+            self._commands[command].run()
 
     def _show_error(self, text: str) -> None:
         # The user may have scrolled up, and would not see it
@@ -454,6 +515,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
             text = "\n\n".join(messages)
             if prompt_input.text:
                 text += "\n\n"
+                # A list of commands is only for a single word
+                self.query_one(Picker).close()
             # This keeps the cursor where the user types
             prompt_input.insert(text, (0, 0))
         self._show_steering_messages()

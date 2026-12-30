@@ -61,7 +61,7 @@ Without `--effort`, the provider decides how hard the model thinks. With `-c` or
 
 gcode reads a file or a pipe to its end before it starts. If a script has nothing for it to read, add `< /dev/null`. Otherwise gcode may wait forever, or take the input of a `while read` loop.
 
-In a conversation, you can type these commands:
+In a conversation, type `/` to see all commands and your Skills. The list gets shorter with every letter. `Enter` takes the picked one at once, and `Tab` only writes it into the input, so that you can add more text. These are the commands:
 
 | Command | What it does |
 | --- | --- |
