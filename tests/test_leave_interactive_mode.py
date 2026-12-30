@@ -139,13 +139,13 @@ async def test_leaving_does_not_wait_until_a_long_conversation_is_drawn(
     gcode.run("Say hi")
     drawn: list[str] = []
     draws = asyncio.Event()
-    go_on = asyncio.Event()
+    may_draw = asyncio.Event()
     add_message = Conversation.add_message
 
     async def add_slowly(self: Conversation, message: Message) -> None:
         drawn.append(message.role)
         draws.set()
-        await go_on.wait()
+        await may_draw.wait()
         await add_message(self, message)
 
     monkeypatch.setattr(Conversation, "add_message", add_slowly)
@@ -153,7 +153,7 @@ async def test_leaving_does_not_wait_until_a_long_conversation_is_drawn(
     async with open_tui(go_on=True) as tui:
         await draws.wait()
         await tui.press("ctrl+d")
-        go_on.set()
+        may_draw.set()
         await tui.wait_until(lambda: not tui.is_open, "gcode is still open")
 
     # Not the reply

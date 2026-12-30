@@ -129,8 +129,10 @@ class Tui:
         return app.is_running and bool(app._batch_count or app.screen._layout_required)
 
     async def wait_until(self, condition: Callable[[], object], what: str) -> None:
-        """Wait until the condition is true. `what` says what is missing. The test can
-        read the screen right after this."""
+        """Wait until the condition is true. `what` says what is missing.
+
+        The test never sees a picture that is only half drawn. But gcode may have more to
+        draw, so wait for a text before you check what is around it."""
         try:
             async with asyncio.timeout(10):
                 while self._is_drawing or not condition():

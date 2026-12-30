@@ -50,8 +50,9 @@ class Conversation(VerticalScroll, can_focus=False):
     async def show(
         self, messages: Iterable[Message], warnings: Sequence[str] = ()
     ) -> None:
-        """Draw a whole conversation in place of the one that is on the screen. It takes
-        each message only when it draws it."""
+        """Draw a whole conversation in place of the one that is on the screen.
+
+        `messages` may end early: each one is taken only right before it is drawn."""
         self._unfinished = []
         self._preview = None
         await self.remove_children()

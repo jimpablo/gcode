@@ -467,10 +467,8 @@ class InteractiveMode(App[None], inherit_bindings=False):
 
     @work
     async def _draw_events(self) -> None:
-        while True:
+        while self._exit_code is None:
             event = await self._events.get()
-            if self._exit_code is not None:
-                break
             if event is not None:
                 await self._draw(event)
         # Only between two events. Textual cannot close when a widget that it removes is
